@@ -8,8 +8,8 @@ import { generateCSVContent, generateJSONContent, prepareExportData } from '~~/a
 import { groupScanEvidence } from '~~/server/services/findingGroupingService'
 import { createFindingReview } from '~~/shared/utils/findingReviews'
 import { buildGroupedReport } from '~~/shared/utils/reportPresentation'
-import { MAX_WORKSPACE_BYTES, parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
-import { bytes, captureJson, captureResults, readCapture, rescanned, sha256, subset, workspace } from './capture'
+import { continueWithoutHistory, MAX_WORKSPACE_BYTES, parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
+import { bytes, captureJson, captureResults, readCapture, rescanned, sha256, subset, workspace, reviewedCapture } from './capture'
 
 type Summary = ExportData['summary']
 interface CapturedSummary { before: Summary, after: Summary, counts: Record<string, number>, manual: Record<string, number>, assessments: number, decisions: number, scanTasks: number, criteria: number }
@@ -138,6 +138,38 @@ it.each([0, 1, 4])('keeps the complete evaluation through a backup after %i full
   expect(sha256(JSON.stringify(restored))).toBe(sha256(JSON.stringify(saved)))
   expect([restored.report!.evidence.observations.length, restored.assessments.length, restored.report!.evidence.grouping!.decisions.length]).toEqual([8386, 67, 6])
   expect([restored.scanHistory.length, restored.reportHistory.length]).toEqual([times * 15, times])
+}, 120000)
+
+// Which records are marked as outdated, and everything the working report says about them.
+const flags = (report: AccessibilityCheckResults) => {
+  const grouped = buildGroupedReport(immutable(report))
+  return JSON.stringify({
+    assessments: grouped.manual!.records.map(item => [item.id, item.outcome, item.stale]), reviews: grouped.findingReviews.map(item => [item.id, item.staleSampleIds]),
+    problems: grouped.manualProblems.map(item => [item.id, item.staleSampleIds]), working: grouped.working, counts: grouped.counts,
+  })
+}
+it('keeps assessment revisions, outdated flags and conclusions through a backup and a copy without history', () => {
+  const original = reviewedCapture(results)
+  const before = rescanned(workspace(original), 1)
+  // The report for new scans carries the same evaluator records, which were based on the earlier scans.
+  before.report!.evidence.evaluation = original.evidence.evaluation
+  before.assessmentHistory = before.assessments.map(item => ({ ...item, outcome: 'needs-review' as const, justification: 'Earlier revision' }))
+  const saved = validateSavedEvaluation(before)
+  const restored = parseSavedEvaluation(serializeSavedEvaluation(saved).text)
+  const fresh = buildGroupedReport(immutable(reviewedCapture(results)))
+  const current = buildGroupedReport(immutable(restored.report!))
+  expect(restored.assessmentHistory).toHaveLength(67)
+  expect(sha256(JSON.stringify(restored.assessmentHistory))).toBe(sha256(JSON.stringify(saved.assessmentHistory)))
+  expect([fresh.manual!.stale, current.manual!.stale]).toEqual([0, 67])
+  expect([fresh.working.confirmed.length, current.working.confirmed.length]).toEqual([3, 0])
+  expect(flags(restored.report!)).toBe(flags(saved.report!))
+  // The earlier report still shows its own conclusions exactly as captured.
+  expect(flags(restored.reportHistory[0]!)).toBe(flags(saved.reportHistory[0]!))
+  expect(buildGroupedReport(immutable(restored.reportHistory[0]!)).working.confirmed).toHaveLength(3)
+  const copy = parseSavedEvaluation(serializeSavedEvaluation(validateSavedEvaluation(continueWithoutHistory(restored, 'copy'))).text)
+  expect(flags(copy.report!)).toBe(flags(saved.report!))
+  expect(copy.assessments).toEqual(saved.assessments)
+  expect(copy.continuedFrom).toMatchObject({ scans: 15, reports: 1, assessments: 67 })
 }, 120000)
 
 it('records size and processing measurements', () => {

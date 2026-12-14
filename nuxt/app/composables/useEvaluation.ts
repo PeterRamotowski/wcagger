@@ -7,6 +7,9 @@ import { MAX_SCAN_HISTORY } from '~~/shared/utils/savedEvaluation'
 import { emptyEvaluationReport } from '~~/shared/utils/manualAssessments'
 import { newEvaluation, scanMatchesSample, validateEvaluation } from '~~/shared/utils/evaluation'
 
+// The page replaces this marker with a translated explanation.
+export const HISTORY_FULL = 'history-full'
+
 export function useEvaluation() {
   const evaluation = ref(newEvaluation())
   const scans = ref<Record<string, SampleScan>>({})
@@ -16,7 +19,7 @@ export function useEvaluation() {
     if (!old) return
     const key = (scan: SampleScan) => scan.results.evidence.runs.map(run => run.id).sort().join(',')
     if (!scanHistory.value.some(scan => key(scan) === key(old))) {
-      if (scanHistory.value.length >= MAX_SCAN_HISTORY) throw new Error('Scan history is full. Download a backup and start a new workspace.')
+      if (scanHistory.value.length >= MAX_SCAN_HISTORY) throw new Error(HISTORY_FULL)
       scanHistory.value.push(JSON.parse(JSON.stringify(old)))
     }
   }
@@ -102,7 +105,7 @@ export function useEvaluation() {
     clearTimeout(pollTimer)
     try {
       const snapshot = validateEvaluation(evaluation.value)
-      if (scanHistory.value.length + Object.keys(scans.value).length > MAX_SCAN_HISTORY) throw new Error('Scan history is full. Download a backup and start a new workspace.')
+      if (scanHistory.value.length + Object.keys(scans.value).length > MAX_SCAN_HISTORY) throw new Error(HISTORY_FULL)
       const job = await $fetch<EvaluationJob>('/api/evaluation-jobs', { method: 'POST', body: { evaluation: snapshot, tools, runners } })
       batchJob.value = job
       batchReport.value = null

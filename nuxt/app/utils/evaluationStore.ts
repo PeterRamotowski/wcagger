@@ -1,5 +1,6 @@
 import type { PackedEvaluation, SavedEvaluation, SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
-import { serializeSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
+import { completeEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
+import { SavedEvaluationError, storageError } from '~~/shared/utils/savedEvaluationError'
 
 const summarize = (value: SavedEvaluation | PackedEvaluation): SavedEvaluationSummary => ({ id: value.id, revision: value.revision, savedAt: value.savedAt, name: value.evaluation.name, samples: value.evaluation.samples.length })
 type Stores = { evaluations: IDBObjectStore, summaries: IDBObjectStore }
@@ -10,6 +11,7 @@ export class EvaluationStore {
   private open(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       const request = this.factory.open('wcagger-evaluations', 2)
+      let blocked = false
       request.onupgradeneeded = (event) => {
         if (event.oldVersion < 1) request.result.createObjectStore('evaluations', { keyPath: 'id' })
         // Listing and revision checks must not load every saved scan into memory.
@@ -21,9 +23,18 @@ export class EvaluationStore {
           existing.result.continue()
         }
       }
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error ?? new Error('Browser storage is unavailable'))
-      request.onblocked = () => reject(new Error('Close other WCAGger tabs to update browser storage'))
+      request.onsuccess = () => {
+        // The browser may finish a blocked upgrade later. Nobody uses that connection, and leaving it open would block others.
+        if (blocked) request.result.close()
+        // Lets another tab with a newer version upgrade the storage.
+        request.result.onversionchange = () => request.result.close()
+        resolve(request.result)
+      }
+      request.onerror = () => reject(storageError(request.error))
+      request.onblocked = () => {
+        blocked = true
+        reject(new SavedEvaluationError('blocked', 'Close other WCAGger tabs to update browser storage'))
+      }
     })
   }
 
@@ -35,7 +46,7 @@ export class EvaluationStore {
         let result: T
         let failure: Error | undefined
         transaction.oncomplete = () => resolve(result)
-        transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('Browser storage operation failed'))
+        transaction.onabort = () => reject(storageError(failure ?? transaction.error))
         transaction.onerror = () => { /* The abort handler reports the failure once. */ }
         action({ evaluations: transaction.objectStore('evaluations'), summaries: transaction.objectStore('summaries') }, (value) => {
           result = value
@@ -54,29 +65,39 @@ export class EvaluationStore {
     })
   }
 
-  async get(id: string): Promise<SavedEvaluation> {
+  // Exactly what is stored, without checking it, so a copy that cannot be opened can still be taken out.
+  async raw(id: string): Promise<unknown> {
     const value = await this.transaction<unknown>('readonly', ({ evaluations }, done) => {
       const request = evaluations.get(id)
       request.onsuccess = () => done(request.result)
     })
-    if (!value) throw new Error('Saved evaluation no longer exists')
-    return validateSavedEvaluation(value)
+    if (!value) throw new SavedEvaluationError('missing', 'Saved evaluation no longer exists')
+    return value
+  }
+
+  async get(id: string): Promise<SavedEvaluation> {
+    const value = await this.raw(id)
+    try {
+      return validateSavedEvaluation(value)
+    } catch (cause) {
+      throw cause instanceof SavedEvaluationError ? cause : new SavedEvaluationError('unreadable', cause instanceof Error ? cause.message : 'Invalid saved workspace')
+    }
   }
 
   async save(input: SavedEvaluation): Promise<{ saved: SavedEvaluation, bytes: number }> {
-    const value = validateSavedEvaluation(input)
+    const value = completeEvaluation(input)
     value.savedAt = new Date().toISOString()
     const { packed, bytes } = serializeSavedEvaluation(value)
     return this.transaction('readwrite', ({ evaluations, summaries }, done, fail) => {
       const request = summaries.get(value.id)
       request.onsuccess = () => {
         const existing = request.result as SavedEvaluationSummary | undefined
-        if ((existing?.revision ?? 0) !== value.revision) {
-          fail(new Error('Another tab changed this saved evaluation. Download a backup, then reopen it before saving.'))
+        if (!existing && value.revision !== 0) {
+          fail(new SavedEvaluationError('missing', 'Saved evaluation was removed'))
           return
         }
-        if (existing?.revision === undefined && value.revision !== 0) {
-          fail(new Error('Saved evaluation was removed. Import a backup as a separate copy.'))
+        if ((existing?.revision ?? 0) !== value.revision) {
+          fail(new SavedEvaluationError('conflict', 'Another tab changed this saved evaluation'))
           return
         }
         value.revision++
@@ -86,7 +107,7 @@ export class EvaluationStore {
           summaries.put(summarize(packed))
           done({ saved: value, bytes })
         } catch (error) {
-          fail(error instanceof Error ? error : new Error('Could not save to browser storage'))
+          fail(storageError(error))
         }
       }
     })
@@ -97,7 +118,7 @@ export class EvaluationStore {
       const request = summaries.get(id)
       request.onsuccess = () => {
         if (request.result && expectedRevision !== undefined && request.result.revision !== expectedRevision) {
-          fail(new Error('Another tab changed this saved evaluation. Refresh the list before deleting it.'))
+          fail(new SavedEvaluationError('list-changed', 'Another tab changed this saved evaluation'))
           return
         }
         evaluations.delete(id)

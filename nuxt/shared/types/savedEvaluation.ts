@@ -7,6 +7,8 @@ import type { ManualProblem } from './manualProblem'
 import type { AccessibilityCheckResults } from './accessibility'
 import type { ScanObservation } from './scanEvidence'
 
+// Where the earlier history of a continued copy can be found.
+export interface ContinuedFrom { id: string, revision: number, savedAt: string, scans: number, reports: number, assessments: number }
 export interface SavedEvaluation {
   format: 'wcagger-workspace'
   schemaVersion: 1
@@ -21,6 +23,7 @@ export interface SavedEvaluation {
   repairs?: RepairRecommendation[]
   manualProblems?: ManualProblem[]
   sampleErrors?: Record<string, string>
+  continuedFrom?: ContinuedFrom
   scans: Record<string, SampleScan>
   scanHistory: SampleScan[]
   report: AccessibilityCheckResults | null

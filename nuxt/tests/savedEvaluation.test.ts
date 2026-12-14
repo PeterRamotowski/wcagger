@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { EvaluationStore } from '../app/utils/evaluationStore'
-import { MAX_WORKSPACE_BYTES, parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '../shared/utils/savedEvaluation'
+import { continueWithoutHistory, MAX_BACKUP_BYTES, parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '../shared/utils/savedEvaluation'
 import { savedFixture, assessmentFixture } from './fixtures/savedEvaluation'
 
 describe('versioned browser evaluation storage', () => {
@@ -66,7 +66,7 @@ describe('versioned browser evaluation storage', () => {
     expect(() => validateSavedEvaluation({ ...value, schemaVersion: 2 })).toThrow('Unsupported')
     expect(() => validateSavedEvaluation({ ...value, schemaVersion: 3 })).toThrow('Unsupported')
     expect(() => validateSavedEvaluation(null)).toThrow('Unsupported')
-    expect(() => parseSavedEvaluation(' '.repeat(MAX_WORKSPACE_BYTES + 1))).toThrow('200 MB')
+    expect(() => parseSavedEvaluation(' '.repeat(MAX_BACKUP_BYTES + 1))).toThrow('400 MB')
     const normalized = validateSavedEvaluation({ ...value, password: 'not-a-supported-field', cookies: ['not-a-supported-field'] })
     expect(normalized).not.toHaveProperty('password')
     expect(normalized).not.toHaveProperty('cookies')
@@ -141,5 +141,118 @@ describe('versioned browser evaluation storage', () => {
     expect(opened).toEqual(earlier)
     expect((await store.save(opened)).saved.revision).toBe(4)
     expect((await store.get(earlier.id)).report).toEqual(earlier.report)
+  })
+  it('keeps every earlier save when an upgrade is blocked by another tab, and recovers once that tab closes', async () => {
+    const factory = new IDBFactory()
+    const earlier = validateSavedEvaluation(savedFixture())
+    const old = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = factory.open('wcagger-evaluations', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('evaluations', { keyPath: 'id' }).put(earlier)
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => resolve(request.result)
+    })
+    const store = new EvaluationStore(factory)
+    await expect(store.list()).rejects.toMatchObject({ code: 'blocked' })
+    old.close()
+    expect(await store.get(earlier.id)).toEqual(earlier)
+    // A connection left over from the blocked attempt would block this one.
+    await new Promise<void>((resolve, reject) => {
+      const request = factory.open('wcagger-evaluations', 3)
+      request.onblocked = () => reject(new Error('Still blocked'))
+      request.onsuccess = () => {
+        request.result.close()
+        resolve()
+      }
+    })
+    await expect(store.list()).rejects.toMatchObject({ code: 'newer-storage' })
+  })
+  it('explains each failure by its cause and leaves stored work alone', async () => {
+    const store = new EvaluationStore(new IDBFactory())
+    const { saved } = await store.save(savedFixture())
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('No room', 'QuotaExceededError')
+    })
+    await expect(store.save(saved)).rejects.toMatchObject({ code: 'quota' })
+    spy.mockRestore()
+    const draft = structuredClone(saved)
+    draft.evaluation.samples[0]!.url = ''
+    await expect(store.save(draft)).rejects.toMatchObject({ code: 'incomplete' })
+    await store.save(saved)
+    await expect(store.save(saved)).rejects.toMatchObject({ code: 'conflict' })
+    await expect(store.remove(saved.id, 1)).rejects.toMatchObject({ code: 'list-changed' })
+    await store.remove(saved.id)
+    await expect(store.save(saved)).rejects.toMatchObject({ code: 'missing' })
+    await expect(store.get(saved.id)).rejects.toMatchObject({ code: 'missing' })
+    expect(() => validateSavedEvaluation({ ...saved, schemaVersion: 3 })).toThrow(expect.objectContaining({ code: 'newer' }))
+  })
+  it('does not keep half of a save when writing is interrupted', async () => {
+    const store = new EvaluationStore(new IDBFactory())
+    const { saved } = await store.save(savedFixture())
+    const put = IDBObjectStore.prototype.put
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...values) {
+      // The evidence is written, then the tab or device fails before the list entry.
+      if (this.name === 'summaries') throw new DOMException('Interrupted', 'AbortError')
+      return put.apply(this, values as Parameters<typeof put>)
+    })
+    await expect(store.save({ ...saved, evaluation: { ...saved.evaluation, name: 'Half written' } })).rejects.toMatchObject({ code: 'unavailable' })
+    spy.mockRestore()
+    expect((await store.get(saved.id)).evaluation.name).toBe('Saved assessment')
+    expect((await store.list())[0]).toMatchObject({ revision: 1, name: 'Saved assessment' })
+  })
+  it('hands out a stored copy that it cannot open, without changing it', async () => {
+    const factory = new IDBFactory()
+    const store = new EvaluationStore(factory)
+    const { saved } = await store.save(savedFixture())
+    const damaged = await store.raw(saved.id) as { report: { evidence: { observations: number[] } } }
+    damaged.report.evidence.observations[0] = 99999
+    await new Promise<void>((resolve) => {
+      const request = factory.open('wcagger-evaluations', 2)
+      request.onsuccess = () => {
+        const transaction = request.result.transaction('evaluations', 'readwrite')
+        transaction.objectStore('evaluations').put(damaged)
+        transaction.oncomplete = () => {
+          request.result.close()
+          resolve()
+        }
+      }
+    })
+    await expect(store.get(saved.id)).rejects.toMatchObject({ code: 'unreadable' })
+    expect(await store.raw(saved.id)).toEqual(damaged)
+    expect(await store.list()).toHaveLength(1)
+  })
+  it('continues without earlier history but keeps current evidence, decisions and a pointer to the rest', () => {
+    const value = savedFixture()
+    const assessment = assessmentFixture(value)
+    value.assessments = [assessment]
+    value.assessmentHistory = [assessment]
+    value.scanHistory = [structuredClone(Object.values(value.scans)[0]!)]
+    value.reportHistory = [structuredClone(value.report!)]
+    const full = validateSavedEvaluation({ ...value, revision: 4 })
+    const copy = parseSavedEvaluation(serializeSavedEvaluation(validateSavedEvaluation(continueWithoutHistory(full, 'next'))).text)
+    expect([copy.scanHistory, copy.reportHistory, copy.assessmentHistory]).toEqual([[], [], []])
+    expect(copy.continuedFrom).toEqual({ id: full.id, revision: 4, savedAt: full.savedAt, scans: 1, reports: 1, assessments: 1 })
+    expect({ ...copy, id: '', revision: 0, continuedFrom: undefined, scanHistory: [], reportHistory: [], assessmentHistory: [] }).toEqual({ ...full, id: '', revision: 0, continuedFrom: undefined, scanHistory: [], reportHistory: [], assessmentHistory: [] })
+    expect(full.scanHistory).toHaveLength(1)
+    expect(() => validateSavedEvaluation({ ...copy, continuedFrom: { id: 'x' } })).toThrow('origin')
+  })
+  it('lets a backup be larger than what the browser may store', () => {
+    const value = validateSavedEvaluation(savedFixture())
+    const { bytes } = serializeSavedEvaluation(value)
+    expect(() => serializeSavedEvaluation(value, bytes - 1)).toThrow(expect.objectContaining({ code: 'backup-too-large' }))
+    expect(serializeSavedEvaluation(value, bytes).bytes).toBe(bytes)
+    expect(MAX_BACKUP_BYTES).toBeGreaterThan(200 * 1024 * 1024)
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementationOnce(() => '').mockImplementation(() => {
+      throw new RangeError('Invalid string length')
+    })
+    const empty = { ...value, scans: {}, report: null }
+    try {
+      JSON.stringify(0)
+      expect(() => serializeSavedEvaluation(empty)).toThrow(expect.objectContaining({ code: 'too-large' }))
+    } finally { spy.mockRestore() }
+  })
+  it('refuses login details in sample addresses', () => {
+    const value = savedFixture()
+    value.evaluation.samples[0]!.url = 'https://user:secret@example.test/'
+    expect(() => validateSavedEvaluation(value)).toThrow()
   })
 })

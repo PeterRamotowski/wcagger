@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
-import { MAX_WORKSPACE_BYTES } from '~~/shared/utils/savedEvaluation'
+import type { ContinuedFrom, SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
+import { MAX_ASSESSMENT_HISTORY, MAX_BACKUP_BYTES, MAX_REPORT_HISTORY, MAX_SCAN_HISTORY, MAX_WORKSPACE_BYTES } from '~~/shared/utils/savedEvaluation'
 
-const props = defineProps<{ bytes: number, entries: SavedEvaluationSummary[], busy: boolean, dirty: boolean, error: string | null, status: string, pending: boolean, history: { scans: number, reports: number, assessments: number } }>()
-const emit = defineEmits<{ refresh: [], save: [], open: [id: string], remove: [id: string], backup: [], import: [text: string], discard: [] }>()
+const props = defineProps<{ bytes: number, entries: SavedEvaluationSummary[], busy: boolean, dirty: boolean, error: string | null, status: string, pending: boolean, secured: boolean, continuedFrom?: ContinuedFrom, samples: number, history: { scans: number, reports: number, assessments: number } }>()
+const emit = defineEmits<{ refresh: [], save: [], open: [id: string], remove: [id: string], backup: [], import: [text: string], discard: [], download: [id: string], continue: [] }>()
 const fileError = ref(false)
 const megabytes = (value: number) => Math.ceil(value / 1024 / 1024)
 const nearLimit = computed(() => props.bytes > MAX_WORKSPACE_BYTES * 0.8)
+const hasHistory = computed(() => !!(props.history.scans || props.history.reports || props.history.assessments))
+// Warns while there is still room for the current work, not only when the next scan is refused.
+const historyNearlyFull = computed(() => props.history.scans + 2 * props.samples > MAX_SCAN_HISTORY || props.history.reports + 2 > MAX_REPORT_HISTORY || props.history.assessments > MAX_ASSESSMENT_HISTORY * 0.9)
+const ask = (question: string, action: () => void) => {
+  if (window.confirm(question)) action()
+}
 const readFile = async (event: Event) => {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
   fileError.value = false
   try {
-    if (file.size > MAX_WORKSPACE_BYTES) throw new Error('File is too large')
+    if (file.size > MAX_BACKUP_BYTES) throw new Error('File is too large')
     emit('import', await file.text())
   } catch {
     fileError.value = true
@@ -59,14 +65,51 @@ const readFile = async (event: Event) => {
       {{ $t('saved_size', { size: megabytes(bytes), limit: megabytes(MAX_WORKSPACE_BYTES) }) }}
       <span v-if="nearLimit">{{ $t('saved_size_warning') }}</span>
     </p>
-    <details>
+    <p
+      v-if="historyNearlyFull"
+      class="text-sm text-amber-800"
+      data-history-warning
+    >
+      {{ $t('saved_history_warning') }}
+    </p>
+    <p
+      v-if="continuedFrom"
+      class="text-sm text-gray-600 [overflow-wrap:anywhere]"
+      data-continued-from
+    >
+      {{ $t('saved_continued_from', { date: continuedFrom.savedAt, revision: continuedFrom.revision, scans: continuedFrom.scans, reports: continuedFrom.reports, assessments: continuedFrom.assessments, id: continuedFrom.id }) }}
+    </p>
+    <details
+      :open="nearLimit || historyNearlyFull || error === 'too-large' || undefined"
+      data-saved-history
+    >
       <summary class="cursor-pointer text-sm font-medium">
         {{ $t('saved_history') }}
       </summary><p class="mt-2 text-sm">
         {{ $t('saved_history_help') }}
       </p><p class="mt-2 text-sm">
-        {{ $t('saved_history_counts', history) }}
+        {{ $t('saved_history_counts', { ...history, maxScans: MAX_SCAN_HISTORY, maxReports: MAX_REPORT_HISTORY, maxAssessments: MAX_ASSESSMENT_HISTORY }) }}
       </p>
+      <template v-if="hasHistory">
+        <p class="mt-2 text-sm">
+          {{ $t('saved_continue_help') }}
+        </p>
+        <button
+          type="button"
+          :disabled="busy || pending || !secured"
+          class="mt-2 rounded border px-3 py-2 text-sm disabled:opacity-50"
+          data-continue-copy
+          @click="ask($t('saved_continue_confirm', history), () => emit('continue'))"
+        >
+          {{ $t('saved_continue') }}
+        </button>
+        <p
+          v-if="!secured"
+          class="mt-2 text-sm text-gray-600"
+        >
+          {{ $t('saved_continue_first') }}
+        </p>
+      </template>
     </details>
     <fieldset
       :disabled="busy"
@@ -92,7 +135,8 @@ const readFile = async (event: Event) => {
         <button
           type="button"
           class="rounded border px-4 py-2 text-sm"
-          @click="emit('discard')"
+          data-discard
+          @click="dirty || pending ? ask($t('saved_discard_confirm'), () => emit('discard')) : emit('discard')"
         >
           {{ $t(dirty || pending ? 'saved_discard' : 'saved_new') }}
         </button>
@@ -129,7 +173,7 @@ const readFile = async (event: Event) => {
               {{ entry.name || $t('eval_title') }}
             </p><p>{{ entry.savedAt }} · {{ $t('saved_revision', { revision: entry.revision, samples: entry.samples }) }}</p>
           </div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <button
               type="button"
               :disabled="dirty || pending"
@@ -141,8 +185,17 @@ const readFile = async (event: Event) => {
             </button><button
               type="button"
               class="rounded border px-3 py-2"
+              :aria-label="$t('saved_download_label', { name: entry.name || $t('eval_title') })"
+              data-download-copy
+              @click="emit('download', entry.id)"
+            >
+              {{ $t('saved_download') }}
+            </button><button
+              type="button"
+              class="rounded border px-3 py-2"
               :aria-label="$t('saved_remove_label', { name: entry.name || $t('eval_title') })"
-              @click="emit('remove', entry.id)"
+              data-remove-copy
+              @click="ask($t('saved_remove_confirm', { name: entry.name || $t('eval_title') }), () => emit('remove', entry.id))"
             >
               {{ $t('saved_remove') }}
             </button>
@@ -161,7 +214,7 @@ const readFile = async (event: Event) => {
       role="alert"
       class="text-sm text-red-800"
     >
-      {{ error || $t('saved_file_error') }}
+      {{ $t(error ? 'saved_error_' + error : 'saved_file_error') }}
     </p>
     <p
       v-if="status"

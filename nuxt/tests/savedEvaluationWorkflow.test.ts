@@ -30,7 +30,7 @@ describe('saved progress workflow', () => {
     source.value.evaluation.name = 'Unsaved change'
     expect(state.dirty.value).toBe(true)
     await state.load(saved.id)
-    expect(state.error.value).toContain('Save or download')
+    expect(state.error.value).toBe('unsaved')
     expect(source.value.evaluation.name).toBe('Unsaved change')
     state.discard()
     await state.load(saved.id)
@@ -44,6 +44,58 @@ describe('saved progress workflow', () => {
     expect(state.entries.value).toHaveLength(2)
     expect(state.entries.value.map(entry => entry.id)).toContain(saved.id)
     wrapper.unmount()
+  })
+  it('leaves out history only after the complete work was kept, and marks edits made during a save as unsaved', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    const persist = vi.fn().mockResolvedValue(false)
+    vi.stubGlobal('navigator', { storage: { persist } })
+    const start = savedFixture()
+    start.scanHistory = [structuredClone(Object.values(start.scans)[0]!)]
+    start.reportHistory = [structuredClone(start.report!)]
+    const source = ref(start)
+    let state!: ReturnType<typeof useSavedEvaluations>
+    const wrapper = mount(defineComponent({ setup() {
+      state = useSavedEvaluations(() => {
+        const { format: _format, schemaVersion: _version, id: _id, revision: _revision, savedAt: _savedAt, continuedFrom: _origin, ...content } = source.value
+        return content
+      }, (value) => {
+        source.value = value
+      }, () => {
+        source.value = savedFixture()
+      })
+      return () => h('div')
+    } }))
+    await vi.waitFor(() => expect(state.busy.value).toBe(false))
+    await state.continueCopy()
+    expect(state.error.value).toBe('not-secured')
+    expect(source.value.scanHistory).toHaveLength(1)
+    const saving = state.save()
+    source.value.evaluation.name = 'Typed while saving'
+    await saving
+    expect(state.status.value).toBe('saved')
+    expect(state.dirty.value).toBe(true)
+    expect(state.secured.value).toBe(false)
+    expect(persist).toHaveBeenCalled()
+    await state.save()
+    expect(state.secured.value).toBe(true)
+    const original = state.entries.value[0]!
+    await state.continueCopy()
+    expect(state.status.value).toBe('continued')
+    expect([source.value.scanHistory.length, source.value.reportHistory.length]).toEqual([0, 0])
+    expect(state.dirty.value).toBe(true)
+    await state.save()
+    expect(state.entries.value).toHaveLength(2)
+    // The complete original is still stored, and the copy says where to find it.
+    expect(state.continuedFrom.value).toMatchObject({ id: original.id, revision: 2, savedAt: original.savedAt, scans: 1, reports: 1 })
+    state.discard()
+    expect(state.continuedFrom.value).toBeUndefined()
+    await state.load(original.id)
+    expect(source.value.scanHistory).toHaveLength(1)
+    await state.importFile('{"format":"something else"}')
+    expect(state.error.value).toBe('invalid')
+    expect(source.value.evaluation.name).toBe('Typed while saving')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
   it('preserves older individual scans across successful and failed replacements', async () => {
     const scope = effectScope()

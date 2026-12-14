@@ -1,16 +1,18 @@
 import { ref, computed, onMounted, toRaw } from 'vue'
-import type { SavedEvaluation, SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
+import type { ContinuedFrom, SavedEvaluation, SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
 import { newRecordId } from '~~/shared/utils/evaluation'
-import { parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
+import { completeEvaluation, continueWithoutHistory, MAX_BACKUP_BYTES, parseSavedEvaluation, serializeSavedEvaluation } from '~~/shared/utils/savedEvaluation'
+import { SavedEvaluationError, type SavedEvaluationProblem } from '~~/shared/utils/savedEvaluationError'
 import { EvaluationStore } from '~~/app/utils/evaluationStore'
 import { downloadFile } from '~~/app/utils/exportReport'
 
-type Content = Omit<SavedEvaluation, 'format' | 'schemaVersion' | 'id' | 'revision' | 'savedAt'>
+type Content = Omit<SavedEvaluation, 'format' | 'schemaVersion' | 'id' | 'revision' | 'savedAt' | 'continuedFrom'>
 export function useSavedEvaluations(capture: () => Content, restore: (value: SavedEvaluation) => void, reset: () => void) {
   const id = ref(newRecordId())
   const revision = ref(0)
   const entries = ref<SavedEvaluationSummary[]>([])
-  const error = ref<string | null>(null)
+  const error = ref<SavedEvaluationProblem | null>(null)
+  const continuedFrom = ref<ContinuedFrom>()
   const status = ref('')
   const busy = ref(false)
   // Known after a save or backup, so the evaluator is warned before the size limit blocks either.
@@ -31,6 +33,9 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
   }
   const baseline = ref(fingerprint())
   const dirty = computed(() => fingerprint() !== baseline.value)
+  // What the last save or backup contained. Earlier history may only be left out of work that was kept in full.
+  const kept = ref<{ content: string, savedAt: string, revision: number } | null>(null)
+  const secured = computed(() => !!kept.value && kept.value.content === fingerprint())
   const store = () => new EvaluationStore()
   const refresh = async () => {
     entries.value = await store().list()
@@ -43,48 +48,85 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
     try {
       await callback()
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Could not access saved evaluations'
+      error.value = cause instanceof SavedEvaluationError ? cause.code : 'unavailable'
     } finally {
       busy.value = false
     }
   }
-  const snapshot = (): SavedEvaluation => ({ format: 'wcagger-workspace', schemaVersion: 1, id: id.value, revision: revision.value, savedAt: new Date().toISOString(), ...capture() })
+  const snapshot = (): SavedEvaluation => ({ format: 'wcagger-workspace', schemaVersion: 1, id: id.value, revision: revision.value, savedAt: new Date().toISOString(), ...(continuedFrom.value && { continuedFrom: continuedFrom.value }), ...capture() })
   const save = () => action(async () => {
+    // Anything edited while the save is running is not part of it and must stay marked as unsaved.
+    const content = fingerprint()
     const result = await store().save(snapshot())
     revision.value = result.saved.revision
     bytes.value = result.bytes
-    baseline.value = fingerprint()
+    baseline.value = content
+    kept.value = { content, savedAt: result.saved.savedAt, revision: result.saved.revision }
+    // Asks the browser not to clear saved work when the device runs low on space. It may refuse.
+    void navigator.storage?.persist?.().catch(() => false)
     status.value = 'saved'
     await refresh()
   })
   const load = (entryId: string) => action(async () => {
-    if (dirty.value) throw new Error('Save or download the current work, then discard the draft before opening another evaluation.')
+    if (dirty.value) throw new SavedEvaluationError('unsaved', 'Save or download the current work before opening another evaluation')
     const saved = await store().get(entryId)
     restore(saved)
+    continuedFrom.value = saved.continuedFrom
     id.value = saved.id
     revision.value = saved.revision
     bytes.value = 0
     baseline.value = fingerprint()
+    kept.value = { content: baseline.value, savedAt: saved.savedAt, revision: saved.revision }
     status.value = 'opened'
   })
+  const backupName = () => 'wcagger-workspace-' + new Date().toISOString().slice(0, 10) + '.json'
   const backup = () => action(async () => {
-    const backup = serializeSavedEvaluation(validateSavedEvaluation(snapshot()))
+    const content = fingerprint()
+    const value = completeEvaluation(snapshot())
+    const backup = serializeSavedEvaluation(value, MAX_BACKUP_BYTES)
     bytes.value = backup.bytes
-    downloadFile(backup.text, 'wcagger-workspace-' + new Date().toISOString().slice(0, 10) + '.json', 'application/json')
+    kept.value = { content, savedAt: value.savedAt, revision: value.revision }
+    downloadFile(backup.text, backupName(), 'application/json')
     status.value = 'backup'
   })
   const importFile = (text: string) => action(async () => {
-    if (dirty.value) throw new Error('Save or download the current work, then discard the draft before importing a backup.')
-    const value = parseSavedEvaluation(text)
+    if (dirty.value) throw new SavedEvaluationError('unsaved', 'Save or download the current work before importing a backup')
+    let value: SavedEvaluation
+    try {
+      value = parseSavedEvaluation(text)
+    } catch (cause) {
+      throw cause instanceof SavedEvaluationError ? cause : new SavedEvaluationError('invalid', 'Invalid backup')
+    }
     value.id = newRecordId()
     value.revision = 0
     // A backup always opens as an independent local copy; it never overwrites another record.
+    const savedAt = value.savedAt
     restore(value)
+    continuedFrom.value = value.continuedFrom
     id.value = value.id
     revision.value = 0
     bytes.value = new Blob([text]).size
     baseline.value = ''
+    // The imported file still holds everything that was just opened.
+    kept.value = { content: fingerprint(), savedAt, revision: 0 }
     status.value = 'imported'
+  })
+  // Takes a stored copy out as a file without opening it, also when this version cannot read it.
+  const download = (entryId: string) => action(async () => {
+    downloadFile(JSON.stringify(await store().raw(entryId)), backupName(), 'application/json')
+    status.value = 'downloaded'
+  })
+  const continueCopy = () => action(async () => {
+    if (!secured.value) throw new SavedEvaluationError('not-secured', 'Save or back up the current work first')
+    const value = continueWithoutHistory({ ...snapshot(), savedAt: kept.value!.savedAt, revision: kept.value!.revision }, newRecordId())
+    restore(value)
+    continuedFrom.value = value.continuedFrom
+    id.value = value.id
+    revision.value = 0
+    bytes.value = 0
+    baseline.value = ''
+    kept.value = null
+    status.value = 'continued'
   })
   const remove = (entryId: string) => action(async () => {
     await store().remove(entryId, entries.value.find(entry => entry.id === entryId)?.revision)
@@ -92,6 +134,7 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
       id.value = newRecordId()
       revision.value = 0
       baseline.value = ''
+      kept.value = null
     }
     await refresh()
     status.value = 'removed'
@@ -99,6 +142,8 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
   const discard = () => {
     if (busy.value) return
     reset()
+    continuedFrom.value = undefined
+    kept.value = null
     bytes.value = 0
     id.value = newRecordId()
     revision.value = 0
@@ -110,5 +155,5 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
     void action(refresh)
   })
   const refreshList = () => action(refresh)
-  return { bytes, refreshList, entries, error, status, busy, dirty, save, load, backup, importFile, remove, discard }
+  return { bytes, refreshList, entries, error, status, busy, dirty, secured, continuedFrom, save, load, backup, download, continueCopy, importFile, remove, discard }
 }

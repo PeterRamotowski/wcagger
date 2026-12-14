@@ -14,7 +14,8 @@ useHead({
 
 <template>
   <div id="__nuxt">
-    <NuxtPage />
+    <!-- One key for every language, so switching language keeps the open evaluation. -->
+    <NuxtPage page-key="page" />
   </div>
 </template>
 

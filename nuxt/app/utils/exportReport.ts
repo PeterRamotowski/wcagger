@@ -94,7 +94,8 @@ export function downloadFile(content: string | ArrayBuffer, filename: string, mi
   document.body.appendChild(link)
   link.click()
   link.remove()
-  URL.revokeObjectURL(url)
+  // Some browsers start reading a large file only after the click has been handled.
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
 export function generateFilename(format: 'json' | 'csv' | 'pdf', timestamp: string, kind?: PDFReportKind): string {

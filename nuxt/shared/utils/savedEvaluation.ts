@@ -1,7 +1,7 @@
 import { normalizeReportingNotes } from './reportingNotes'
 import { readonly } from 'vue'
 import type { AccessibilityCheckResults } from '../types/accessibility'
-import type { PackedEvaluation, SavedEvaluation } from '../types/savedEvaluation'
+import type { ContinuedFrom, PackedEvaluation, SavedEvaluation } from '../types/savedEvaluation'
 import type { SampleScan } from '../types/evaluation'
 import { validateEvaluation } from './evaluation'
 import { normalizeAssessments } from './manualAssessments'
@@ -11,9 +11,12 @@ import { normalizeManualProblems } from './manualProblems'
 import { validateScanEvidence } from './scanValidation'
 import { buildGroupedReport } from './reportPresentation'
 import { packEvaluation, unpackEvaluation } from './packedEvaluation'
+import { SavedEvaluationError } from './savedEvaluationError'
 
-// Applies to the packed form, which is exactly what a backup file contains.
+// Both limits apply to the packed form, which is exactly what a backup file contains. Backups may be
+// larger, so work that has outgrown browser storage can still be recovered and continued.
 export const MAX_WORKSPACE_BYTES = 200 * 1024 * 1024
+export const MAX_BACKUP_BYTES = 400 * 1024 * 1024
 export const MAX_SCAN_HISTORY = 60
 export const MAX_REPORT_HISTORY = 20
 export const MAX_ASSESSMENT_HISTORY = 5000
@@ -23,6 +26,7 @@ export function validateSavedEvaluation(input: unknown): SavedEvaluation {
   const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
   // Copying the packed form keeps repeated observations shared in the result.
   if (record(input)) {
+    if (input.format === 'wcagger-workspace' && Number(input.schemaVersion) > 2) throw new SavedEvaluationError('newer', 'Unsupported workspace version')
     const packed = input.schemaVersion === 1 ? packEvaluation(input as unknown as SavedEvaluation) : input
     input = packed.schemaVersion === 2 ? unpackEvaluation(JSON.parse(JSON.stringify(packed))) : undefined
   }
@@ -119,16 +123,43 @@ export function validateSavedEvaluation(input: unknown): SavedEvaluation {
   const errors = input.sampleErrors ?? {}
   if (!record(errors) || Object.keys(errors).length > MAX_SCAN_HISTORY || !Object.values(errors).every(error => typeof error === 'string' && error.length <= 5000)) throw new Error('Invalid saved scan errors')
   const sampleErrors = errors as Record<string, string>
-  return { format: 'wcagger-workspace', schemaVersion: 1, id: input.id, revision: Number(input.revision), savedAt: input.savedAt, evaluation, sampleErrors, reporting: normalizeReportingNotes(input.reporting), assessments: normalizeAssessments(input.assessments), assessmentHistory, findingReviews: normalizeFindingReviews(input.findingReviews), repairs: normalizeRepairs(input.repairs), manualProblems: normalizeManualProblems(input.manualProblems), scans, scanHistory: list(input.scanHistory, MAX_SCAN_HISTORY).map(scan), report: input.report === null ? null : result(input.report, true), reportHistory: list(input.reportHistory, MAX_REPORT_HISTORY).map(value => result(value, true)), tools: options(input.tools, ['axe', 'pa11y']), runners: options(input.runners, ['axe', 'htmlcs']) }
+  const origin = input.continuedFrom
+  if (origin !== undefined && (!record(origin) || typeof origin.id !== 'string' || !origin.id || origin.id.length > 100 || typeof origin.savedAt !== 'string' || !Number.isFinite(Date.parse(origin.savedAt)) || !['revision', 'scans', 'reports', 'assessments'].every(key => Number.isInteger(origin[key]) && Number(origin[key]) >= 0))) throw new Error('Invalid saved origin')
+  const continuedFrom = origin && Object.fromEntries(['id', 'revision', 'savedAt', 'scans', 'reports', 'assessments'].map(key => [key, (origin as Record<string, unknown>)[key]])) as unknown as ContinuedFrom
+  return { format: 'wcagger-workspace', schemaVersion: 1, id: input.id, revision: Number(input.revision), savedAt: input.savedAt, evaluation, sampleErrors, ...(continuedFrom && { continuedFrom }), reporting: normalizeReportingNotes(input.reporting), assessments: normalizeAssessments(input.assessments), assessmentHistory, findingReviews: normalizeFindingReviews(input.findingReviews), repairs: normalizeRepairs(input.repairs), manualProblems: normalizeManualProblems(input.manualProblems), scans, scanHistory: list(input.scanHistory, MAX_SCAN_HISTORY).map(scan), report: input.report === null ? null : result(input.report, true), reportHistory: list(input.reportHistory, MAX_REPORT_HISTORY).map(value => result(value, true)), tools: options(input.tools, ['axe', 'pa11y']), runners: options(input.runners, ['axe', 'htmlcs']) }
 }
-export function serializeSavedEvaluation(saved: SavedEvaluation): { packed: PackedEvaluation, text: string, bytes: number } {
+// Open work is usually rejected because a required field, such as a sample URL, is still empty.
+export function completeEvaluation(input: SavedEvaluation): SavedEvaluation {
+  try {
+    return validateSavedEvaluation(input)
+  } catch (cause) {
+    throw cause instanceof SavedEvaluationError ? cause : new SavedEvaluationError('incomplete', cause instanceof Error ? cause.message : 'Incomplete evaluation')
+  }
+}
+export function serializeSavedEvaluation(saved: SavedEvaluation, limit = MAX_WORKSPACE_BYTES): { packed: PackedEvaluation, text: string, bytes: number } {
+  const tooLarge = () => new SavedEvaluationError(limit === MAX_WORKSPACE_BYTES ? 'too-large' : 'backup-too-large', 'Saved workspace exceeds ' + limit / 1024 / 1024 + ' MB')
   const packed = packEvaluation(saved)
-  const text = JSON.stringify(packed)
+  let text: string
+  try {
+    text = JSON.stringify(packed)
+  } catch (cause) {
+    // Browsers cannot build a string this long.
+    if (cause instanceof RangeError) throw tooLarge()
+    throw cause
+  }
   const bytes = workspaceBytes(text)
-  if (bytes > MAX_WORKSPACE_BYTES) throw new Error('Saved workspace exceeds 200 MB; export the report and start a new workspace')
+  if (bytes > limit) throw tooLarge()
   return { packed, text, bytes }
 }
 export function parseSavedEvaluation(text: string): SavedEvaluation {
-  if (workspaceBytes(text) > MAX_WORKSPACE_BYTES) throw new Error('Saved workspace exceeds 200 MB')
+  if (workspaceBytes(text) > MAX_BACKUP_BYTES) throw new SavedEvaluationError('backup-too-large', 'Saved workspace exceeds 400 MB')
   return validateSavedEvaluation(JSON.parse(text))
+}
+// A copy that keeps the current scans, report and every evaluator decision, but none of the earlier history.
+// The history stays in the saved evaluation or backup that the copy refers to.
+export function continueWithoutHistory(saved: SavedEvaluation, id: string): SavedEvaluation {
+  return {
+    ...saved, id, revision: 0, scanHistory: [], reportHistory: [], assessmentHistory: [],
+    continuedFrom: { id: saved.id, revision: saved.revision, savedAt: saved.savedAt, scans: saved.scanHistory.length, reports: saved.reportHistory.length, assessments: saved.assessmentHistory.length },
+  }
 }

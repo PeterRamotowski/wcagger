@@ -6,6 +6,7 @@ import type { ManualProblem } from '~~/shared/types/manualProblem'
 import type { AccessibilityCheckResults, PDFReportKind } from '~~/shared/types/accessibility'
 import type { EvaluationSnapshot } from '~~/shared/types/evaluation'
 import { newReportingNotes, normalizeReportingNotes } from '~~/shared/utils/reportingNotes'
+import { HISTORY_FULL } from '~~/app/composables/useEvaluation'
 import { scanMatchesSample, validateEvaluation, newEvaluation } from '~~/shared/utils/evaluation'
 import { MAX_FINDING_REVIEWS, normalizeFindingReviews } from '~~/shared/utils/findingReviews'
 import { MAX_REPAIRS, normalizeRepairs } from '~~/shared/utils/repairs'
@@ -73,6 +74,14 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   workspaceError.value = null
   resetTest()
 })
+// Closing or reloading the tab must not silently discard work that was never saved.
+const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+  if (saved.dirty.value || pendingEdits.value || saved.busy.value) event.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', warnBeforeLeaving))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeLeaving))
+const explain = (message: string | null) => message === HISTORY_FULL ? $t('saved_history_full') : message
+const shownSampleErrors = computed(() => Object.fromEntries(Object.entries(sampleErrors.value).map(([id, message]) => [id, explain(message)!])))
 const runIdsBySample = computed(() => Object.fromEntries(evaluation.value.samples.map(sample => [sample.id, currentRunIds(sample.id, selectedTools.value, selectedRunners.value)])))
 const assessmentReport = computed(() => evaluationReport.value?.evidence.grouping ? groupedReport(readonly(evaluationReport.value)) : null)
 const publishEvaluationReport = (report: AccessibilityCheckResults) => {
@@ -80,7 +89,7 @@ const publishEvaluationReport = (report: AccessibilityCheckResults) => {
   const signature = (report: AccessibilityCheckResults) => report.evidence.runs.map(run => run.id).sort().join(',')
   if (old && signature(old) !== signature(report)) {
     if (reportHistory.value.length >= MAX_REPORT_HISTORY) {
-      workspaceError.value = 'Report history is full. Download a backup and start a new workspace.'
+      workspaceError.value = $t('saved_history_full')
       return
     }
     reportHistory.value.push(JSON.parse(JSON.stringify(old)))
@@ -136,7 +145,7 @@ const recordManualProblem = (problem: ManualProblem) => {
 const historyReady = () => {
   workspaceError.value = null
   if (reportHistory.value.length >= MAX_REPORT_HISTORY) {
-    workspaceError.value = 'Report history is full. Download a backup and start a new workspace.'
+    workspaceError.value = $t('saved_history_full')
     return false
   }
   return true
@@ -203,9 +212,9 @@ watch(() => batchJob.value?.id, () => {
   mode.value = 'evaluation'
 })
 useHead({
-  title: $t('page_title'),
+  title: () => $t('page_title'),
   meta: [
-    { name: 'description', content: $t('page_description') },
+    { name: 'description', content: () => $t('page_description') },
   ],
 })
 interface SelectedError {
@@ -290,6 +299,9 @@ provide('selectError', selectError)
         :error="saved.error.value"
         :status="saved.status.value"
         :pending="pendingEdits"
+        :secured="saved.secured.value"
+        :continued-from="saved.continuedFrom.value"
+        :samples="evaluation.samples.length"
         :history="{ scans: scanHistory.length, reports: reportHistory.length, assessments: assessmentHistory.length }"
         @refresh="saved.refreshList"
         @save="saved.save"
@@ -298,6 +310,8 @@ provide('selectError', selectError)
         @backup="saved.backup"
         @import="saved.importFile"
         @discard="saved.discard"
+        @download="saved.download"
+        @continue="saved.continueCopy"
       />
       <p
         v-if="workspaceError"
@@ -309,7 +323,7 @@ provide('selectError', selectError)
       <EvaluationJobProgress
         v-if="mode === 'evaluation' && (batchJob || batchError)"
         :job="batchJob"
-        :error="batchError"
+        :error="explain(batchError)"
         :busy="evaluationBusy || isGrouping"
         @retry="retryBatch"
         @refresh="refreshBatch"
@@ -320,7 +334,7 @@ provide('selectError', selectError)
         :busy="evaluationBusy || isGrouping || saved.busy.value || pendingEdits"
         :busy-sample-id="busySampleId"
         :statuses="sampleStatuses"
-        :sample-errors="sampleErrors"
+        :sample-errors="shownSampleErrors"
         :error="evaluationError"
         :can-build="canBuildEvaluation"
         @scan="startSampleScan"
