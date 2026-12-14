@@ -1,0 +1,143 @@
+import { writeFileSync } from 'node:fs'
+import type { DeepReadonly } from 'vue'
+import { beforeAll, describe, expect, it } from 'vitest'
+import type { AccessibilityCheckResults, ExportData } from '~~/shared/types/accessibility'
+import type { SavedEvaluation } from '~~/shared/types/savedEvaluation'
+import { generateCSVContent, generateJSONContent, prepareExportData } from '~~/app/utils/exportReport'
+import { groupScanEvidence } from '~~/server/services/findingGroupingService'
+import { createFindingReview } from '~~/shared/utils/findingReviews'
+import { buildGroupedReport } from '~~/shared/utils/reportPresentation'
+import { MAX_WORKSPACE_BYTES, parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
+import { bytes, captureJson, captureResults, readCapture, rescanned, sha256, subset, workspace } from './capture'
+
+type Summary = ExportData['summary']
+interface CapturedSummary { before: Summary, after: Summary, counts: Record<string, number>, manual: Record<string, number>, assessments: number, decisions: number, scanTasks: number, criteria: number }
+const tally = (items: { outcome: string }[]) => items.reduce<Record<string, number>>((counts, item) => ({ ...counts, [item.outcome]: (counts[item.outcome] ?? 0) + 1 }), {})
+// Plain objects keep Vue proxy overhead out of the measurements.
+const immutable = (value: AccessibilityCheckResults) => value as unknown as DeepReadonly<AccessibilityCheckResults>
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
+
+let data: ExportData
+let results: AccessibilityCheckResults
+let expected: CapturedSummary
+beforeAll(() => {
+  data = captureJson<ExportData>('fkv-report.json')
+  results = captureResults(data)
+  expected = captureJson<CapturedSummary>('summary.json')
+})
+
+describe('fkv.pl capture of 24 October 2026', () => {
+  it('has unchanged evidence files', () => {
+    const manifest = captureJson<{ files: { path: string, bytes: number, sha256: string }[] }>('manifest.json')
+    const local = manifest.files.filter(file => file.path.startsWith('output/fkv-2026-10-24/'))
+    expect(local).toHaveLength(11)
+    for (const file of local) {
+      const content = readCapture(file.path.split('/').pop()!)
+      expect([file.path, content.byteLength, sha256(content)]).toEqual([file.path, file.bytes, file.sha256])
+    }
+  })
+
+  it('keeps every observation, run, sample and occurrence reference valid', () => {
+    const { runs, observations, samples, grouping } = results.evidence
+    const runIds = new Set(runs.map(run => run.id))
+    const observationIds = new Set(observations.map(item => item.id))
+    const sampleStates = new Set(samples!.map(sample => sample.id + ':' + sample.state.id))
+    expect([runIds.size, observationIds.size, sampleStates.size]).toEqual([45, 8386, 15])
+    expect(observations.filter(item => !runIds.has(item.runId))).toEqual([])
+    expect(runs.filter(run => !sampleStates.has(run.sampleId + ':' + run.stateId))).toEqual([])
+    // Every actionable observation belongs to exactly one occurrence.
+    const members = grouping!.occurrences.flatMap(item => item.observationIds)
+    expect(members).toHaveLength(expected.after.actionableObservations)
+    expect(new Set(members).size).toBe(members.length)
+    expect(members.filter(id => !observationIds.has(id))).toEqual([])
+    const assessments = results.evidence.evaluation!.manualAssessments!
+    expect(assessments.flatMap(item => item.observationIds).filter(id => !observationIds.has(id))).toEqual([])
+  })
+
+  it('reproduces the recorded totals before and after grouping decisions', () => {
+    const before = groupScanEvidence(results.evidence)
+    expect(before.summary).toEqual(expected.before)
+    expect(tally(before.findings).violation).toBe(587)
+    const after = groupScanEvidence(results.evidence, results.evidence.grouping!.decisions)
+    expect(after.summary).toEqual(expected.after)
+    expect(tally(after.findings)).toEqual(expected.counts)
+    expect(plain(after)).toEqual(plain(results.evidence.grouping))
+    const report = buildGroupedReport(immutable(results))
+    expect(report.manual!.counts).toEqual(expected.manual)
+    expect(report.decisions).toHaveLength(expected.decisions)
+  })
+
+  it('reproduces the captured JSON and CSV exports apart from review information added later', () => {
+    const exported = prepareExportData(immutable(results))
+    const { interpretation: _interpretation, findingReviews, ...report } = exported.report
+    const earlier = { ...exported, report: { ...report, findings: report.findings.map(({ interpretation: _finding, impacts: _impacts, ...finding }) => finding) } }
+    expect(findingReviews).toEqual([])
+    expect(sha256(generateJSONContent(earlier as unknown as ExportData))).toBe(sha256(readCapture('fkv-report.json')))
+    const csv = generateCSVContent(exported).replace(/,""engineImpacts"":\[[^\]]*\],""interpretation"":\{.*?""reviewIds"":\[\]\}/g, '')
+    expect(sha256(csv)).toBe(sha256(readCapture('fkv-report.csv')))
+  })
+
+  it('separates tool results by type without turning any of them into a conclusion', () => {
+    const { interpretation, findings } = buildGroupedReport(immutable(results))
+    expect(interpretation).toEqual({ evidence: { 'detected-failure': 13, 'undecided-check': 206, 'manual-prompt': 1319 }, reviews: { awaiting: 1538, confirmed: 0, unresolved: 0, rejected: 0, mixed: 0 }, outdated: 0 })
+    expect(findings.filter(item => item.outcome === 'notice').every(item => item.interpretation.evidence === 'manual-prompt')).toBe(true)
+  })
+
+  it.each([
+    ['chart semantics', 'finding-35ac3450', 48], ['pointer targets', 'finding-fd0e26cf', 6], ['pagination structure', 'finding-2d838ff7', undefined],
+  ])('keeps the engine result for %s when its impact is recorded as unresolved', (_label, id, size) => {
+    const report = buildGroupedReport(immutable(results))
+    const finding = report.findings.find(item => item.id.startsWith(id))!
+    if (size) expect(finding.occurrences).toHaveLength(size)
+    const review = createFindingReview('review', { status: 'unresolved', rationale: 'User impact or an exception still needs examination', reviewer: 'Baseline check', environment: 'Captured data only', methods: ['browser-check'] }, finding, finding.occurrences.map(item => item.sampleId), report.evaluation!, report.runs)
+    const reviewed = { ...results, evidence: { ...results.evidence, evaluation: { ...results.evidence.evaluation!, findingReviews: [review] } } }
+    const after = buildGroupedReport(immutable(reviewed))
+    expect(after.findings.find(item => item.id === finding.id)).toEqual({ ...finding, interpretation: { ...finding.interpretation, status: 'unresolved', occurrences: { awaiting: 0, confirmed: 0, unresolved: finding.occurrences.length, rejected: 0 }, reviewIds: ['review'] } })
+    expect(finding.outcome).toBe('violation')
+    expect(after.manual!.counts).toEqual(report.manual!.counts)
+    expect(after.interpretation.reviews).toMatchObject({ unresolved: 1, awaiting: 1537 })
+  })
+})
+
+it.each([0, 1, 4])('keeps the complete evaluation through a backup after %i full rescans', (times) => {
+  const saved = validateSavedEvaluation(rescanned(workspace(results), times))
+  const { text } = serializeSavedEvaluation(saved)
+  const restored = parseSavedEvaluation(text)
+  // Vitest's deep equality is far too slow here; serialized comparison is also stricter.
+  expect(sha256(JSON.stringify(restored))).toBe(sha256(JSON.stringify(saved)))
+  expect([restored.report!.evidence.observations.length, restored.assessments.length, restored.report!.evidence.grouping!.decisions.length]).toEqual([8386, 67, 6])
+  expect([restored.scanHistory.length, restored.reportHistory.length]).toEqual([times * 15, times])
+}, 120000)
+
+it('records size and processing measurements', () => {
+  const time = <T>(action: () => T): [T, number] => {
+    const start = performance.now()
+    const value = action()
+    return [value, Math.round(performance.now() - start)]
+  }
+  const size = (saved: SavedEvaluation): number | string => {
+    try {
+      return serializeSavedEvaluation(validateSavedEvaluation(saved)).bytes
+    } catch (error) {
+      return (error as Error).message
+    }
+  }
+  const rows = [1, 5, 10, 15].map((count) => {
+    const report = count === 15 ? results : subset(results, count)
+    const saved = workspace(report)
+    const [grouping, groupMs] = time(() => groupScanEvidence(report.evidence, report.evidence.grouping!.decisions))
+    const [exported, presentMs] = time(() => prepareExportData(immutable(report)))
+    const [json, jsonMs] = time(() => generateJSONContent(exported))
+    const [csv, csvMs] = time(() => generateCSVContent(exported))
+    const [outcome, validateMs] = time(() => size(saved))
+    return {
+      samples: count, observations: grouping.summary.rawObservations, findings: grouping.summary.uniqueFindings, reviews: grouping.reviews.length,
+      groupMs, presentMs, jsonMs, csvMs, validateMs,
+      jsonBytes: bytes(json), csvBytes: bytes(csv), scansBytes: bytes(JSON.stringify(saved.scans)), reportBytes: bytes(JSON.stringify(saved.report)),
+      unpackedBytes: bytes(JSON.stringify(saved)), workspaceBytes: outcome, afterRescanBytes: [1, 2, 3, 4].map(times => size(rescanned(saved, times))),
+    }
+  })
+  const output = { limitBytes: MAX_WORKSPACE_BYTES, node: process.version, rows }
+  if (process.env.WCAGGER_BASELINE_OUTPUT) writeFileSync(process.env.WCAGGER_BASELINE_OUTPUT, JSON.stringify(output, null, 2))
+  console.log(JSON.stringify(output, null, 1))
+})
