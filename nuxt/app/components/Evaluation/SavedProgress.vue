@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
 import { MAX_WORKSPACE_BYTES } from '~~/shared/utils/savedEvaluation'
 
-defineProps<{ entries: SavedEvaluationSummary[], busy: boolean, dirty: boolean, error: string | null, status: string, pending: boolean, history: { scans: number, reports: number, assessments: number } }>()
+const props = defineProps<{ bytes: number, entries: SavedEvaluationSummary[], busy: boolean, dirty: boolean, error: string | null, status: string, pending: boolean, history: { scans: number, reports: number, assessments: number } }>()
 const emit = defineEmits<{ refresh: [], save: [], open: [id: string], remove: [id: string], backup: [], import: [text: string], discard: [] }>()
 const fileError = ref(false)
+const megabytes = (value: number) => Math.ceil(value / 1024 / 1024)
+const nearLimit = computed(() => props.bytes > MAX_WORKSPACE_BYTES * 0.8)
 const readFile = async (event: Event) => {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -47,6 +49,15 @@ const readFile = async (event: Event) => {
       class="text-sm text-amber-800"
     >
       {{ $t('manual_draft_help') }}
+    </p>
+    <p
+      v-if="bytes"
+      class="text-sm"
+      :class="nearLimit ? 'text-amber-800' : 'text-gray-600'"
+      data-workspace-size
+    >
+      {{ $t('saved_size', { size: megabytes(bytes), limit: megabytes(MAX_WORKSPACE_BYTES) }) }}
+      <span v-if="nearLimit">{{ $t('saved_size_warning') }}</span>
     </p>
     <details>
       <summary class="cursor-pointer text-sm font-medium">

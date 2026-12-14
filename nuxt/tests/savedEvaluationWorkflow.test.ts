@@ -25,6 +25,7 @@ describe('saved progress workflow', () => {
     await vi.waitFor(() => expect(state.busy.value).toBe(false))
     await state.save()
     expect(state.status.value).toBe('saved')
+    expect(state.bytes.value).toBeGreaterThan(0)
     const saved = state.entries.value[0]!
     source.value.evaluation.name = 'Unsaved change'
     expect(state.dirty.value).toBe(true)

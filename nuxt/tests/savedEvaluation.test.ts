@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { EvaluationStore } from '../app/utils/evaluationStore'
-import { parseSavedEvaluation, validateSavedEvaluation } from '../shared/utils/savedEvaluation'
+import { MAX_WORKSPACE_BYTES, parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '../shared/utils/savedEvaluation'
 import { savedFixture, assessmentFixture } from './fixtures/savedEvaluation'
 
 describe('versioned browser evaluation storage', () => {
@@ -14,7 +14,7 @@ describe('versioned browser evaluation storage', () => {
     value.reportHistory = [value.report!]
     value.report!.evidence.evaluation!.manualAssessments = [assessment]
     const store = new EvaluationStore(new IDBFactory())
-    const saved = await store.save(value)
+    const { saved } = await store.save(value)
     expect(saved.revision).toBe(1)
     expect(value.revision).toBe(0)
     const loaded = await store.get(value.id)
@@ -30,7 +30,7 @@ describe('versioned browser evaluation storage', () => {
     const factory = new IDBFactory()
     const first = new EvaluationStore(factory)
     const second = new EvaluationStore(factory)
-    const saved = await first.save(savedFixture())
+    const { saved } = await first.save(savedFixture())
     const next = structuredClone(saved)
     next.evaluation.name = 'Other tab'
     const results = await Promise.allSettled([first.save(saved), second.save(next)])
@@ -43,7 +43,7 @@ describe('versioned browser evaluation storage', () => {
   })
   it('deletes only the saved copy and refuses to resurrect a removed revision', async () => {
     const store = new EvaluationStore(new IDBFactory())
-    const saved = await store.save(savedFixture())
+    const { saved } = await store.save(savedFixture())
     await store.remove(saved.id, saved.revision)
     expect(await store.list()).toEqual([])
     await expect(store.get(saved.id)).rejects.toThrow('no longer exists')
@@ -52,7 +52,7 @@ describe('versioned browser evaluation storage', () => {
   })
   it('reports storage errors without claiming a successful write or changing the old revision', async () => {
     const store = new EvaluationStore(new IDBFactory())
-    const saved = await store.save(savedFixture())
+    const { saved } = await store.save(savedFixture())
     const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
       throw new DOMException('Quota exceeded', 'QuotaExceededError')
     })
@@ -64,7 +64,9 @@ describe('versioned browser evaluation storage', () => {
     const value = savedFixture()
     expect(() => parseSavedEvaluation('not json')).toThrow()
     expect(() => validateSavedEvaluation({ ...value, schemaVersion: 2 })).toThrow('Unsupported')
-    expect(() => parseSavedEvaluation(' '.repeat(25 * 1024 * 1024 + 1))).toThrow('25 MB')
+    expect(() => validateSavedEvaluation({ ...value, schemaVersion: 3 })).toThrow('Unsupported')
+    expect(() => validateSavedEvaluation(null)).toThrow('Unsupported')
+    expect(() => parseSavedEvaluation(' '.repeat(MAX_WORKSPACE_BYTES + 1))).toThrow('200 MB')
     const normalized = validateSavedEvaluation({ ...value, password: 'not-a-supported-field', cookies: ['not-a-supported-field'] })
     expect(normalized).not.toHaveProperty('password')
     expect(normalized).not.toHaveProperty('cookies')
@@ -87,5 +89,57 @@ describe('versioned browser evaluation storage', () => {
     const parsed = validateSavedEvaluation(value)
     expect(Object.values(parsed.scans)[0]!.sample.selection!.source).toBe('Earlier CMS export')
     expect(Object.values(parsed.scans)[0]!.sample.inventoryIds).toEqual(['deleted-inventory'])
+  })
+  it('stores repeated observations once and restores every scan and report unchanged', () => {
+    const value = savedFixture()
+    const scan = Object.values(value.scans)[0]!
+    value.scanHistory = [structuredClone(scan)]
+    value.reportHistory = [structuredClone(value.report!)]
+    const normalized = validateSavedEvaluation(value)
+    const { packed, text, bytes } = serializeSavedEvaluation(normalized)
+    expect(packed.observations).toHaveLength(value.report!.evidence.observations.length)
+    expect(bytes).toBe(new TextEncoder().encode(text).byteLength)
+    const restored = parseSavedEvaluation(text)
+    expect(restored).toEqual(normalized)
+    expect(restored.report!.evidence.observations).toEqual(value.report!.evidence.observations)
+    // Shared references keep the reopened copy from multiplying memory use.
+    expect(restored.reportHistory[0]!.evidence.observations[0]).toBe(restored.report!.evidence.observations[0])
+  })
+  it('keeps both versions when records with the same ID have different content', () => {
+    const value = savedFixture()
+    const older = structuredClone(value.report!)
+    older.evidence.observations[0]!.title = 'Earlier wording'
+    value.reportHistory = [older]
+    const restored = parseSavedEvaluation(serializeSavedEvaluation(validateSavedEvaluation(value)).text)
+    expect(restored.reportHistory[0]!.evidence.observations[0]!.title).toBe('Earlier wording')
+    expect(restored.report!.evidence.observations[0]!.title).toBe(value.report!.evidence.observations[0]!.title)
+  })
+  it('opens earlier backup files and rejects packed files with broken references', () => {
+    const value = validateSavedEvaluation(savedFixture())
+    expect(parseSavedEvaluation(JSON.stringify(value, null, 2))).toEqual(value)
+    for (const reference of [-1, 0.5, 100000, '0', null]) {
+      const packed = JSON.parse(serializeSavedEvaluation(value).text)
+      packed.report.evidence.observations[0] = reference
+      expect(() => validateSavedEvaluation(packed)).toThrow('references')
+    }
+  })
+  it('upgrades existing browser storage without losing or rewriting saved evaluations', async () => {
+    const factory = new IDBFactory()
+    const earlier = { ...validateSavedEvaluation(savedFixture()), revision: 3 }
+    await new Promise<void>((resolve, reject) => {
+      const request = factory.open('wcagger-evaluations', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('evaluations', { keyPath: 'id' }).put(earlier)
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        request.result.close()
+        resolve()
+      }
+    })
+    const store = new EvaluationStore(factory)
+    expect(await store.list()).toEqual([{ id: earlier.id, revision: 3, savedAt: earlier.savedAt, name: 'Saved assessment', samples: 1 }])
+    const opened = await store.get(earlier.id)
+    expect(opened).toEqual(earlier)
+    expect((await store.save(opened)).saved.revision).toBe(4)
+    expect((await store.get(earlier.id)).report).toEqual(earlier.report)
   })
 })

@@ -213,6 +213,7 @@ provide('selectError', selectError)
       <EvaluationSavedProgress
         v-if="mode === 'evaluation'"
         :entries="saved.entries.value"
+        :bytes="saved.bytes.value"
         :busy="evaluationBusy || isGrouping || saved.busy.value"
         :dirty="saved.dirty.value"
         :error="saved.error.value"

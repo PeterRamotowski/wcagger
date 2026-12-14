@@ -1,7 +1,7 @@
 import { ref, computed, onMounted, toRaw } from 'vue'
 import type { SavedEvaluation, SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
 import { newRecordId } from '~~/shared/utils/evaluation'
-import { parseSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
+import { parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '~~/shared/utils/savedEvaluation'
 import { EvaluationStore } from '~~/app/utils/evaluationStore'
 import { downloadFile } from '~~/app/utils/exportReport'
 
@@ -13,6 +13,8 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
   const error = ref<string | null>(null)
   const status = ref('')
   const busy = ref(false)
+  // Known after a save or backup, so the evaluator is warned before the size limit blocks either.
+  const bytes = ref(0)
   // Scan/report payloads are immutable snapshots. Compare their identities instead of
   // serializing all raw evidence again on every edit to an evaluation label or note.
   const identities = new WeakMap<object, number>()
@@ -46,10 +48,11 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
       busy.value = false
     }
   }
-  const snapshot = () => validateSavedEvaluation({ format: 'wcagger-workspace', schemaVersion: 1, id: id.value, revision: revision.value, savedAt: new Date().toISOString(), ...capture() })
+  const snapshot = (): SavedEvaluation => ({ format: 'wcagger-workspace', schemaVersion: 1, id: id.value, revision: revision.value, savedAt: new Date().toISOString(), ...capture() })
   const save = () => action(async () => {
-    const saved = await store().save(snapshot())
-    revision.value = saved.revision
+    const result = await store().save(snapshot())
+    revision.value = result.saved.revision
+    bytes.value = result.bytes
     baseline.value = fingerprint()
     status.value = 'saved'
     await refresh()
@@ -60,12 +63,14 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
     restore(saved)
     id.value = saved.id
     revision.value = saved.revision
+    bytes.value = 0
     baseline.value = fingerprint()
     status.value = 'opened'
   })
   const backup = () => action(async () => {
-    const saved = snapshot()
-    downloadFile(JSON.stringify(saved, null, 2), 'wcagger-workspace-' + new Date().toISOString().slice(0, 10) + '.json', 'application/json')
+    const backup = serializeSavedEvaluation(validateSavedEvaluation(snapshot()))
+    bytes.value = backup.bytes
+    downloadFile(backup.text, 'wcagger-workspace-' + new Date().toISOString().slice(0, 10) + '.json', 'application/json')
     status.value = 'backup'
   })
   const importFile = (text: string) => action(async () => {
@@ -77,6 +82,7 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
     restore(value)
     id.value = value.id
     revision.value = 0
+    bytes.value = new Blob([text]).size
     baseline.value = ''
     status.value = 'imported'
   })
@@ -93,6 +99,7 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
   const discard = () => {
     if (busy.value) return
     reset()
+    bytes.value = 0
     id.value = newRecordId()
     revision.value = 0
     baseline.value = fingerprint()
@@ -103,5 +110,5 @@ export function useSavedEvaluations(capture: () => Content, restore: (value: Sav
     void action(refresh)
   })
   const refreshList = () => action(refresh)
-  return { refreshList, entries, error, status, busy, dirty, save, load, backup, importFile, remove, discard }
+  return { bytes, refreshList, entries, error, status, busy, dirty, save, load, backup, importFile, remove, discard }
 }

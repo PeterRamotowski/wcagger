@@ -1,20 +1,28 @@
 import { normalizeReportingNotes } from './reportingNotes'
 import { readonly } from 'vue'
 import type { AccessibilityCheckResults } from '../types/accessibility'
-import type { SavedEvaluation } from '../types/savedEvaluation'
+import type { PackedEvaluation, SavedEvaluation } from '../types/savedEvaluation'
 import type { SampleScan } from '../types/evaluation'
 import { validateEvaluation } from './evaluation'
 import { normalizeAssessments } from './manualAssessments'
 import { validateScanEvidence } from './scanValidation'
 import { buildGroupedReport } from './reportPresentation'
+import { packEvaluation, unpackEvaluation } from './packedEvaluation'
 
-export const MAX_WORKSPACE_BYTES = 25 * 1024 * 1024
+// Applies to the packed form, which is exactly what a backup file contains.
+export const MAX_WORKSPACE_BYTES = 200 * 1024 * 1024
 export const MAX_SCAN_HISTORY = 60
 export const MAX_REPORT_HISTORY = 20
 export const MAX_ASSESSMENT_HISTORY = 5000
+const workspaceBytes = (text: string) => new TextEncoder().encode(text).byteLength
+// Accepts both the working form (version 1, also used by earlier saves and backups) and the packed form (version 2).
 export function validateSavedEvaluation(input: unknown): SavedEvaluation {
-  input = JSON.parse(JSON.stringify(input))
   const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+  // Copying the packed form keeps repeated observations shared in the result.
+  if (record(input)) {
+    const packed = input.schemaVersion === 1 ? packEvaluation(input as unknown as SavedEvaluation) : input
+    input = packed.schemaVersion === 2 ? unpackEvaluation(JSON.parse(JSON.stringify(packed))) : undefined
+  }
   const list = (value: unknown, max: number): unknown[] => {
     if (!Array.isArray(value) || value.length > max) throw new Error('Invalid or oversized saved workspace')
     return value
@@ -108,11 +116,16 @@ export function validateSavedEvaluation(input: unknown): SavedEvaluation {
   const errors = input.sampleErrors ?? {}
   if (!record(errors) || Object.keys(errors).length > MAX_SCAN_HISTORY || !Object.values(errors).every(error => typeof error === 'string' && error.length <= 5000)) throw new Error('Invalid saved scan errors')
   const sampleErrors = errors as Record<string, string>
-  const saved: SavedEvaluation = { format: 'wcagger-workspace', schemaVersion: 1, id: input.id, revision: Number(input.revision), savedAt: input.savedAt, evaluation, sampleErrors, reporting: normalizeReportingNotes(input.reporting), assessments: normalizeAssessments(input.assessments), assessmentHistory, scans, scanHistory: list(input.scanHistory, MAX_SCAN_HISTORY).map(scan), report: input.report === null ? null : result(input.report, true), reportHistory: list(input.reportHistory, MAX_REPORT_HISTORY).map(value => result(value, true)), tools: options(input.tools, ['axe', 'pa11y']), runners: options(input.runners, ['axe', 'htmlcs']) }
-  if (new TextEncoder().encode(JSON.stringify(saved)).byteLength > MAX_WORKSPACE_BYTES) throw new Error('Saved workspace exceeds 25 MB; export and start a new workspace')
-  return saved
+  return { format: 'wcagger-workspace', schemaVersion: 1, id: input.id, revision: Number(input.revision), savedAt: input.savedAt, evaluation, sampleErrors, reporting: normalizeReportingNotes(input.reporting), assessments: normalizeAssessments(input.assessments), assessmentHistory, scans, scanHistory: list(input.scanHistory, MAX_SCAN_HISTORY).map(scan), report: input.report === null ? null : result(input.report, true), reportHistory: list(input.reportHistory, MAX_REPORT_HISTORY).map(value => result(value, true)), tools: options(input.tools, ['axe', 'pa11y']), runners: options(input.runners, ['axe', 'htmlcs']) }
+}
+export function serializeSavedEvaluation(saved: SavedEvaluation): { packed: PackedEvaluation, text: string, bytes: number } {
+  const packed = packEvaluation(saved)
+  const text = JSON.stringify(packed)
+  const bytes = workspaceBytes(text)
+  if (bytes > MAX_WORKSPACE_BYTES) throw new Error('Saved workspace exceeds 200 MB; export the report and start a new workspace')
+  return { packed, text, bytes }
 }
 export function parseSavedEvaluation(text: string): SavedEvaluation {
-  if (new TextEncoder().encode(text).byteLength > MAX_WORKSPACE_BYTES) throw new Error('Saved workspace exceeds 25 MB')
+  if (workspaceBytes(text) > MAX_WORKSPACE_BYTES) throw new Error('Saved workspace exceeds 200 MB')
   return validateSavedEvaluation(JSON.parse(text))
 }

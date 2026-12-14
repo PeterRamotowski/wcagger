@@ -2,6 +2,7 @@ import type { ReportingNotes } from './evaluationReport'
 import type { Evaluation, SampleScan } from './evaluation'
 import type { ManualAssessment } from './manualAssessment'
 import type { AccessibilityCheckResults } from './accessibility'
+import type { ScanObservation } from './scanEvidence'
 
 export interface SavedEvaluation {
   format: 'wcagger-workspace'
@@ -20,5 +21,14 @@ export interface SavedEvaluation {
   reportHistory: AccessibilityCheckResults[]
   tools: string[]
   runners: string[]
+}
+// Stored and downloaded form: scans and reports refer to one shared list of observations by position.
+export interface PackedEvaluation extends Omit<SavedEvaluation, 'schemaVersion' | 'scans' | 'scanHistory' | 'report' | 'reportHistory'> {
+  schemaVersion: 2
+  observations: ScanObservation[]
+  scans: Record<string, unknown>
+  scanHistory: unknown[]
+  report: unknown
+  reportHistory: unknown[]
 }
 export interface SavedEvaluationSummary { id: string, revision: number, savedAt: string, name: string, samples: number }
