@@ -69,7 +69,8 @@ describe('Pa11y evidence', () => {
     const evidence = createPa11yEvidence(raw, runContext, ['axe', 'htmlcs'])
     expect(evidence.observations.map(item => evidence.runs.find(run => run.id === item.runId)?.engine)).toEqual(['axe', 'htmlcs', 'unknown', 'unknown'])
     expect(evidence.observations.map(item => evidence.runs.find(run => run.id === item.runId)?.tool)).toEqual(['pa11y', 'pa11y', 'pa11y', 'pa11y'])
-    expect(evidence.runs.every(run => run.engineVersion === undefined)).toBe(true)
+    // Versions come from the installed packages; an engine that cannot be identified has none.
+    expect(evidence.runs.map(run => [run.runner, !!run.engineVersion])).toEqual([['axe', true], ['htmlcs', true], ['unknown', false], ['custom', false]])
     expect(evidence.runs[0]).toMatchObject({ standard: 'WCAG22AA', configuration: { standard: 'WCAG2AA' } })
   })
 

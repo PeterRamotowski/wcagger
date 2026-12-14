@@ -115,6 +115,8 @@ export interface FindingOccurrence {
   observationIds: string[]
   issueType: string
   outcome: ObservationOutcome
+  // Verified rule mappings that joined results of different engines.
+  equivalences?: string[]
 }
 
 export interface AccessibilityFinding {
@@ -140,6 +142,9 @@ export interface ScanEvidence {
   observations: ScanObservation[]
 }
 
+// What makes several places one problem. The decision's reason explains how this was established.
+export type GroupingCauseKind = 'same-element' | 'component' | 'design-token' | 'template' | 'content' | 'other'
+export interface GroupingCause { kind: GroupingCauseKind, reference: string }
 export interface FindingGroupingDecision {
   id: string
   action: 'combine' | 'separate'
@@ -147,6 +152,8 @@ export interface FindingGroupingDecision {
   reviewer: string
   timestamp: string
   reason: string
+  // Required for new combinations; older decisions may not have one.
+  cause?: GroupingCause
 }
 
 export interface GroupingReview {

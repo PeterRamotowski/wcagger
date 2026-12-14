@@ -17,7 +17,7 @@ export interface ReportCounts {
   evidence: Record<EvidenceKind, CountRow>
   // A finding reviewed differently in different places counts in each row that applies to it.
   // Awaiting leaves out general prompts, which are organized as a checklist instead.
-  reviews: Record<FindingReviewStatus | 'outdated', CountRow>
+  reviews: Record<FindingReviewStatus | 'outdated' | 'retest', CountRow>
   criteria?: { pairs: number, criteria: number, samples: number, outcomes: Record<AssessmentOutcome, number>, automated: Record<AutomatedState, number> }
 }
 export interface ChecklistItem {

@@ -49,7 +49,7 @@ describe('evaluation sample definition and combined evidence', () => {
     const input = evaluationFixture(true)
     const result = combineEvaluationResults(input)
     const buttons = result.evidence.grouping!.findings.filter(item => item.issueType === 'axe:button-name')
-    const grouping = reviewGrouping({ evidence: result.evidence, decision: { id: 'shared-header', action: 'combine', occurrenceIds: buttons.flatMap(item => item.occurrenceIds), reviewer: 'Evaluator', timestamp: new Date().toISOString(), reason: 'Same header implementation confirmed' } })
+    const grouping = reviewGrouping({ evidence: result.evidence, decision: { id: 'shared-header', action: 'combine', cause: { kind: 'component', reference: 'Site header' }, occurrenceIds: buttons.flatMap(item => item.occurrenceIds), reviewer: 'Evaluator', timestamp: new Date().toISOString(), reason: 'Same header implementation confirmed' } })
     result.evidence.grouping = grouping
     const combined = buildGroupedReport(result).findings.find(item => item.issueType === 'axe:button-name')!
     expect(combined.affectedSamples).toBe(2)

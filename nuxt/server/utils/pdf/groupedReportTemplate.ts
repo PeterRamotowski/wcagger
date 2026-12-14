@@ -39,6 +39,7 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + (pairs ? '<p class="note">' + fill('count_criteria_help', { criteria: pairs.criteria, samples: pairs.samples, pairs: pairs.pairs }) + '</p>' + list('count_criteria_assessed', ASSESSMENT_OUTCOMES.map(key => ['count_outcome_' + key, pairs.outcomes[key]])) + list('count_criteria_automated', AUTOMATED_STATES.map(key => ['automated_state_' + key, pairs.automated[key]])) + '<p class="meta">' + t('automated_state_help') + '</p>' : '')
   const checklist = report.checklist.map(item => '<div class="observation"><h3>' + e(item.title) + '</h3><p>' + e(item.issueType) + (item.criteria.length ? ' | WCAG: ' + e(item.criteria.join(', ')) : '') + '</p><p>' + fill('checklist_references', { count: item.occurrenceIds.length, samples: item.sampleIds.length }) + '</p>'
     + (report.evaluation ? '<p>' + (item.openSampleIds.length ? t('checklist_open') + ': ' + e(report.evaluation.samples.filter(sample => item.openSampleIds.includes(sample.id)).map(sample => sample.name || sample.url).join(', ')) : t('checklist_done')) + '</p>' : '') + '</div>').join('')
+  const cause = (item: GroupedReport['decisions'][number]) => item.cause ? t('cause_kind_' + item.cause.kind) + ', ' + e(item.cause.reference) + '. ' : ''
   const findings = report.findings.map(finding => '<section class="finding">'
     + '<div class="finding-lead"><h3>' + e(finding.title) + '</h3><p class="meta">' + e(finding.issueType) + ' | ' + t('finding_evidence_' + finding.interpretation.evidence) + ' | ' + t('group_outcome_' + finding.outcome) + '</p>'
     + '<p class="meta">' + t('wf_finding_reference') + ': ' + e(finding.id) + '</p>'
@@ -46,17 +47,28 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + '<p>' + e(finding.sources.join(' | ')) + (finding.criteria.length ? ' | WCAG: ' + e(finding.criteria.join(', ')) : '') + '</p>'
     + (finding.impacts.length ? '<p>' + t('finding_engine_impact') + ': ' + e(finding.impacts.join(', ')) + '</p>' : '')
     + (report.evaluation ? '<p><strong>' + t('finding_review') + ': ' + t('finding_status_' + finding.interpretation.status) + '</strong>' + (finding.interpretation.outdated ? ' | ' + t('finding_review_outdated') : '') + '</p>' : '')
+    + (finding.combined ? '<p>' + t('cause_title') + ': ' + cause(finding.combined) + e(finding.combined.reason) + '</p>' : '')
     + '</div>' + finding.occurrences.map(occurrence => '<div class="occurrence"><div class="occurrence-lead"><h4>' + e(occurrence.sampleName || occurrence.url) + '</h4><p>' + e(occurrence.url) + '</p><p>' + t('group_state') + ': ' + e(occurrence.state) + '</p>'
       + (occurrence.selector ? '<pre>' + e(occurrence.selector) + '</pre>' : '<p>' + t('group_no_locator') + '</p>')
+      + (occurrence.equivalences ?? []).map(id => '<p>' + t('equivalence_title') + ': ' + t('equivalence_' + id) + '</p>').join('')
       + '</div>' + occurrence.observations.map(observation => '<div class="observation"><h5>' + e(observation.source) + ' | ' + e(observation.ruleId) + ' | ' + t('group_outcome_' + observation.outcome) + '</h5>'
         + '<p>' + e(observation.title) + '</p>' + (observation.description ? '<p>' + e(observation.description) + '</p>' : '')
         + '<p class="meta">' + e(observation.completedAt) + '</p>'
         + (observation.selector ? '<pre>' + e(observation.selector) + '</pre>' : '')
         + (observation.html ? '<pre>' + e(observation.html) + '</pre>' : '')
         + (observation.helpUrl ? '<p class="meta">' + e(observation.helpUrl) + '</p>' : '') + '</div>').join('') + '</div>').join('') + '</section>').join('')
-  const reviews = report.reviews.map(review => '<div class="observation"><h3>' + t('group_review_' + review.reason.replaceAll('-', '_')) + '</h3><p>' + t(review.resolved ? 'group_reviewed' : 'group_pending') + '</p>'
-    + review.observations.map(item => '<p>' + e(item.source) + ' | ' + e(item.ruleId) + ' | ' + t('group_outcome_' + item.outcome) + '</p><pre>' + e(item.selector) + '</pre>').join('') + '</div>').join('')
-  const history = report.decisions.map(item => '<div class="observation"><h3>' + e(item.reviewer) + ' | ' + t('group_action_' + item.action) + '</h3><p>' + e(item.timestamp) + '</p><p>' + e(item.reason) + '</p><pre>' + e(item.occurrenceIds.join('\n')) + '</pre></div>').join('')
+  const names = (ids: string[]) => e((report.evaluation?.samples ?? []).filter(sample => ids.includes(sample.id)).map(sample => sample.name || sample.url).join(', '))
+  const reviews = report.candidates.map(item => '<div class="observation"><h3>' + t('group_review_' + item.reason.replaceAll('-', '_')) + '</h3><p>' + e(item.title) + ' | ' + e(item.issueType) + ' | ' + t('group_outcome_' + item.outcome) + '</p>'
+    + '<p>' + t('group_findings') + ': ' + item.findingIds.length + ' | ' + t('group_occurrences') + ': ' + item.occurrenceIds.length + ' | ' + t('group_sampled_pages') + ': ' + item.sampleIds.length + '</p>' + (item.shared ? '<pre>' + e(item.shared) + '</pre>' : '') + '</div>').join('')
+  const repairs = report.repairs.map(item => '<div class="observation"><h3>' + e(item.title) + '</h3><p>' + e(item.recommendation) + '</p>' + (item.retest ? '<p>' + t('repair_retest') + ': ' + e(item.retest) + '</p>' : '')
+    + '<p>' + t('repair_linked') + ': ' + item.findingIds.length + '</p>' + item.findingIds.map(id => report.findings.find(finding => finding.id === id)!).map(finding => '<p>' + e(finding.title) + ' | ' + e(finding.issueType) + ' | ' + t('finding_status_' + finding.interpretation.status) + ' | ' + e(finding.id) + '</p>').join('')
+    + '<p>' + t('group_sampled_pages') + ': ' + names(item.sampleIds) + '</p>' + (item.missing ? '<p>' + fill('repair_missing', { count: item.missing }) + '</p>' : '') + '<p class="meta">' + e(item.reviewer) + ' | ' + e(item.recordedAt) + '</p></div>').join('')
+  const retests = report.retests.map(item => '<div class="observation"><h3>' + e(item.title) + '</h3><p>' + e(item.issueType) + '</p>'
+    + (['retest', 'confirmed', 'unresolved', 'fixed'] as const).map((status) => {
+      const places = item.occurrences.filter(place => (place.reviewOutdated ? 'retest' : place.reviewStatus) === status)
+      return places.length ? '<p>' + t('finding_status_' + status) + ': ' + names(places.map(place => place.sampleId)) + ' | ' + t('group_occurrences') + ': ' + places.length + '</p>' : ''
+    }).join('') + '</div>').join('')
+  const history = report.decisions.map(item => '<div class="observation"><h3>' + e(item.reviewer) + ' | ' + t('group_action_' + item.action) + '</h3><p>' + e(item.timestamp) + '</p><p>' + cause(item) + e(item.reason) + '</p><pre>' + e(item.occurrenceIds.join('\n')) + '</pre></div>').join('')
   const findingReviews = report.findingReviews.map(review => '<div class="observation"><h3>' + e(review.title) + ' | ' + t('finding_status_' + review.status) + '</h3>'
     + (review.staleSampleIds.length ? '<p class="note">' + t('finding_review_outdated') + ': ' + e(review.staleSampleIds.map(id => report.evaluation?.samples.find(sample => sample.id === id)?.name || id).join(', ')) + '</p>' : '')
     + '<p>' + e(review.reviewer) + ' | ' + e(review.reviewedAt) + '</p><p>' + e(review.rationale) + '</p>'
@@ -86,8 +98,10 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + generateProcessesHTML(report, t, e)
     + inventory
     + attempts
+    + (repairs ? '<h2>' + t('repair_title') + '</h2><p class="note">' + t('repair_help') + '</p>' + repairs : '')
     + (checklist ? '<h2>' + t('checklist_title') + '</h2><p class="note">' + t('checklist_help') + '</p>' + checklist : '')
     + '<h2>' + t('group_findings') + '</h2>' + (findings || '<p>' + t('group_no_findings') + '</p>')
+    + (retests ? '<h2>' + t('retest_title') + '</h2><p class="note">' + t('retest_help') + '</p>' + retests : '')
     + (findingReviews ? '<h2>' + t('finding_review_history') + '</h2><p class="note">' + t('finding_review_help') + '</p>' + findingReviews : '')
     + generateAssessmentsHTML(report, t, e)
     + generateEvaluationReviewHTML(report, t, e, 'indexes')

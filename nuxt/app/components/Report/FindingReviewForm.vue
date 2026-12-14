@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { FindingReview, ReviewLevel } from '~~/shared/types/findingReview'
-import type { GroupedReport, ReportFinding } from '~~/shared/types/report'
-import { createFindingReview, FINDING_REVIEW_STATUSES, REVIEW_LEVELS } from '~~/shared/utils/findingReviews'
+import type { GroupedReport, ReportFinding, RetestItem } from '~~/shared/types/report'
+import { canBeFixed, createFindingReview, needsTest, FINDING_REVIEW_STATUSES, REVIEW_LEVELS } from '~~/shared/utils/findingReviews'
 import { ASSESSMENT_METHODS } from '~~/shared/utils/manualAssessments'
 import { newRecordId } from '~~/shared/utils/evaluation'
 
-const props = defineProps<{ finding: ReportFinding, report: GroupedReport, busy: boolean, defaults: { reviewer: string, environment: string } }>()
+const props = defineProps<{ finding: ReportFinding | RetestItem, report: GroupedReport, busy: boolean, defaults: { reviewer: string, environment: string } }>()
 const emit = defineEmits<{ review: [value: FindingReview], pending: [value: boolean] }>()
-const samples = computed(() => [...new Set(props.finding.occurrences.map(item => item.sampleId))].map((id) => {
+const order = (id: string) => props.report.evaluation!.samples.findIndex(sample => sample.id === id)
+const samples = computed(() => [...new Set(props.finding.occurrences.map(item => item.sampleId))].sort((a, b) => order(a) - order(b)).map((id) => {
   const occurrences = props.finding.occurrences.filter(item => item.sampleId === id)
   return { id, label: (occurrences[0]!.sampleName || occurrences[0]!.url) + ' · ' + occurrences[0]!.state, count: occurrences.length }
 }))
@@ -33,8 +34,12 @@ const record = () => {
     error.value = 'finding_review_required'
     return
   }
-  if (['confirmed', 'rejected'].includes(form.value.status) && (!form.value.methods.length || !form.value.environment.trim())) {
+  if (needsTest(form.value.status) && (!form.value.methods.length || !form.value.environment.trim())) {
     error.value = 'finding_review_tested'
+    return
+  }
+  if (form.value.status === 'fixed' && !props.finding.occurrences.filter(item => form.value.sampleIds.includes(item.sampleId)).every(canBeFixed)) {
+    error.value = 'finding_review_not_fixable'
     return
   }
   try {
@@ -62,7 +67,7 @@ const record = () => {
       value=""
       disabled
     >{{ $t('finding_review_choose') }}</option><option
-      v-for="status in FINDING_REVIEW_STATUSES"
+      v-for="status in FINDING_REVIEW_STATUSES.filter(item => item !== 'fixed' || finding.occurrences.some(canBeFixed))"
       :key="status"
       :value="status"
     >{{ $t('finding_status_' + status) }}: {{ $t('finding_meaning_' + status) }}</option></select></label>

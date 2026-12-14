@@ -70,10 +70,14 @@ describe('grouped report interface', () => {
     expect(combine.attributes('disabled')).toBeDefined()
     await wrapper.find('input[type="text"]').setValue('Evaluator')
     await wrapper.find('textarea').setValue('Shared component confirmed')
+    // A reason alone does not say what the places have in common.
+    expect(combine.attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-cause-kind]').setValue('component')
+    await wrapper.get('[data-cause-reference]').setValue('Search form')
     expect(combine.attributes('disabled')).toBeUndefined()
     await combine.trigger('click')
     const decision = wrapper.emitted('decision')![0]![0] as FindingGroupingDecision
-    expect(decision).toMatchObject({ reviewer: 'Evaluator', reason: 'Shared component confirmed', action: 'combine' })
+    expect(decision).toMatchObject({ reviewer: 'Evaluator', reason: 'Shared component confirmed', action: 'combine', cause: { kind: 'component', reference: 'Search form' } })
     expect(decision.occurrenceIds).toHaveLength(2)
     const grouping = reviewGrouping({ evidence: scan.evidence, decision })
     await wrapper.setProps({ results: { ...scan, evidence: { ...scan.evidence, grouping } } })

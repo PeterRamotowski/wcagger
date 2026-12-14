@@ -171,7 +171,7 @@ it('persists grouping decisions separately from engine attempts and restores the
   await finished(service, job.id)
   const report = await service.report(job.id)
   const buttons = report.evidence.grouping!.findings.filter(item => item.issueType === 'axe:button-name')
-  const decision = { id: 'shared-component', action: 'combine' as const, occurrenceIds: buttons.flatMap(item => item.occurrenceIds), reviewer: 'Evaluator', reason: 'Same shared header implementation', timestamp: new Date().toISOString() }
+  const decision = { id: 'shared-component', action: 'combine' as const, cause: { kind: 'component' as const, reference: 'Site header' }, occurrenceIds: buttons.flatMap(item => item.occurrenceIds), reviewer: 'Evaluator', reason: 'Same shared header implementation', timestamp: new Date().toISOString() }
   await service.review(job.id, report.evidence.runs.map(run => run.id), [decision])
   const executor = vi.fn()
   const restored = new EvaluationJobService(path, executor)

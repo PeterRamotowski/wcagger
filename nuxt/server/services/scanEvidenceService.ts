@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { getPa11yStandard } from '~~/server/utils/wcagMapping'
 import type { AxeResults } from 'axe-core'
@@ -8,6 +9,18 @@ interface RunContext {
   standard: string
   startedAt: string
   completedAt: string
+}
+
+const load = createRequire(import.meta.url)
+// Pa11y does not report its engine versions. An unknown version stays unrecorded, which turns version-bound matching off.
+function packageVersion(read: () => unknown): string | undefined {
+  try {
+    return (read() as { version: string }).version
+  } catch { return undefined }
+}
+export const PA11Y_ENGINE_VERSIONS: Partial<Record<string, string>> = {
+  axe: packageVersion(() => load('axe-core/package.json')),
+  htmlcs: packageVersion(() => load('@pa11y/html_codesniffer/package.json')),
 }
 
 export function createAxeEvidence(results: AxeResults, context: RunContext, tags: string[], timeout?: number): EngineEvidence {
@@ -67,6 +80,7 @@ export function createPa11yEvidence(results: Pa11yScanResults, context: RunConte
     tool: 'pa11y',
     runner,
     engine: runner === 'axe' || runner === 'htmlcs' ? runner : 'unknown',
+    engineVersion: PA11Y_ENGINE_VERSIONS[runner],
     status: 'completed',
     startedAt: context.startedAt,
     completedAt: context.completedAt,

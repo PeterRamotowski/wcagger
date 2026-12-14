@@ -1,6 +1,10 @@
 import { buildReportCounts } from './reportCounts'
 import { buildChecklist, inSample } from './reviewQueue'
 import { interpretFindings } from './findingReviews'
+import { buildGroupingCandidates } from './groupingCandidates'
+import { presentRepairs } from './repairs'
+import { contrastMeasure, RULE_EQUIVALENCES } from './ruleEquivalence'
+import type { RepairRecommendation } from '../types/repair'
 import { buildEvaluationReview } from './evaluationReporting'
 import { manualAssessmentCoverage } from './manualAssessments'
 import { processCoverage } from './processes'
@@ -48,12 +52,13 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
   const originals = new Map(evidence.observations.map(item => [item.id, item]))
   const observations = new Map(evidence.observations.map((item) => {
     const run = runs.get(item.runId)!
+    const contrast = contrastMeasure(item)
     const presented: ReportObservation = {
       id: item.id, runId: item.runId, source: formatSource(run), engine: run.engine,
       ruleId: item.ruleId, outcome: item.outcome, criteria: criteriaFor(item), title: item.title,
       description: item.description, impact: item.impact, helpUrl: item.helpUrl,
       selector: formatLocator(item.element), html: item.element?.html,
-      startedAt: run.startedAt, completedAt: run.completedAt,
+      startedAt: run.startedAt, completedAt: run.completedAt, ...(contrast && { contrast }),
     }
     return [item.id, presented] as const
   }))
@@ -64,7 +69,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
       id: item.id, sampleId: item.sampleId, stateId: item.stateId,
       url: run.resolvedUrl, sampleName: evidence.evaluation?.samples.find(sample => sample.id === item.sampleId)?.name,
       state: samples.get(item.sampleId)?.state.id === item.stateId ? samples.get(item.sampleId)!.state.description : item.stateId,
-      selector: formatLocator(item.element), observations: [...items].sort((a, b) => a.source.localeCompare(b.source)),
+      selector: formatLocator(item.element), ...(item.equivalences && { equivalences: [...item.equivalences] }), observations: [...items].sort((a, b) => a.source.localeCompare(b.source)),
     }
     return [item.id, presented] as const
   }))
@@ -72,18 +77,19 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     const members = item.occurrenceIds.map(id => occurrences.get(id)!)
     const items = members.flatMap(member => member.observations)
     const preferred = items.find(observation => runs.get(observation.runId)?.tool === 'axe') ?? items[0]!
+    const combined = members.length > 1 ? [...grouping.decisions].reverse().find(decision => decision.action === 'combine' && decision.occurrenceIds.every(id => item.occurrenceIds.includes(id))) : undefined
     return {
       id: item.id, title: preferred.title, issueType: item.issueType, outcome: item.outcome,
       criteria: [...new Set(items.flatMap(observation => criteriaFor(originals.get(observation.id)!)))].sort(),
       sources: [...new Set(items.map(observation => observation.source))].sort(),
       engines: [...new Set(items.map(observation => observation.engine).filter(engine => engine !== 'unknown'))],
       impacts: [...new Set(items.flatMap(observation => observation.impact || []))].sort(),
-      occurrences: members, affectedSamples: new Set(members.map(member => member.sampleId)).size,
+      occurrences: members, affectedSamples: new Set(members.map(member => member.sampleId)).size, ...(combined && { combined }),
     }
   })
   const rank: Record<string, number> = { violation: 0, incomplete: 1, unknown: 2, warning: 3, notice: 4 }
   grouped.sort((a, b) => (rank[a.outcome] ?? 5) - (rank[b.outcome] ?? 5) || a.issueType.localeCompare(b.issueType))
-  const { findings, reviews: findingReviews } = interpretFindings(grouped, evidence.evaluation, [...evidence.runs])
+  const { findings, reviews: findingReviews, retests } = interpretFindings(grouped, evidence.evaluation, [...evidence.runs])
   const occurrenceFinding = new Map(grouping.occurrences.map(item => [item.id, item.findingId]))
   const observationOccurrence = new Map(grouping.occurrences.flatMap(item => item.observationIds.map(id => [id, item.id] as const)))
   const groups = new Map<string, ReportGroup>()
@@ -124,7 +130,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     planning: evidence.evaluation ? { coverage: samplingCoverage(evidence.evaluation, evidence.evaluation.scannedSampleIds), comparison: compareSamplingSets(evidence.evaluation, findings) } : undefined,
     url: results.url, timestamp: results.timestamp,
     standards: [...new Set([...(evidence.evaluation ? [evidence.evaluation.targetStandard] : []), ...evidence.runs.map(run => run.standard)])], tools: evidence.evaluation?.execution?.tools ? [...evidence.evaluation.execution.tools] : [...new Set(evidence.runs.map(run => run.tool))],
-    summary: { ...grouping.summary }, counts: buildReportCounts(findings, observationCounts), checklist: [], findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
+    summary: { ...grouping.summary }, counts: buildReportCounts(findings, observationCounts), checklist: [], candidates: [], equivalences: RULE_EQUIVALENCES.filter(rule => grouping.occurrences.some(item => item.equivalences?.includes(rule.id))).map(({ id, issueType, reason, versions }) => ({ id, issueType, reason, versions })), retests, repairs: presentRepairs((evidence.evaluation?.repairs ?? []) as RepairRecommendation[], findings), findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
     automatedChecks: {
       passedObservations: passed, inapplicableObservations: inapplicable, byCriterion: [...coverage.values()],
     },
@@ -143,8 +149,10 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     }),
   }
   report.evaluationReview = buildEvaluationReview(report)
-  report.counts = buildReportCounts(findings, observationCounts, report.evaluationReview)
+  report.counts = buildReportCounts(findings, observationCounts, report.evaluationReview, retests)
   report.checklist = buildChecklist(findings, report.evaluationReview?.criteria)
+  const latestAction = new Map(grouping.decisions.flatMap(decision => decision.occurrenceIds.map(id => [id, decision.action] as const)))
+  report.candidates = buildGroupingCandidates(findings, report.reviews, new Set([...latestAction].filter(([, action]) => action === 'separate').map(([id]) => id)))
   return report
 }
 

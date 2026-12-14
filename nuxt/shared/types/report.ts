@@ -1,4 +1,6 @@
 import type { FindingInterpretation, FindingReviewStatus, PresentedFindingReview } from './findingReview'
+import type { PresentedRepair } from './repair'
+import type { ContrastMeasure } from '../utils/ruleEquivalence'
 import type { ChecklistItem, ReportCounts } from './reportCounts'
 import type { EvaluationReviewReport } from './evaluationReport'
 import type { manualAssessmentCoverage } from '../utils/manualAssessments'
@@ -6,7 +8,7 @@ import type { processCoverage } from '../utils/processes'
 import type { samplingCoverage, compareSamplingSets } from '../utils/sampling'
 import type { EvaluationSnapshot } from './evaluation'
 import type { DeepReadonly } from 'vue'
-import type { EngineRun, EvidenceGrouping, ObservationOutcome } from './scanEvidence'
+import type { EngineRun, EvidenceGrouping, FindingGroupingDecision, ObservationOutcome } from './scanEvidence'
 
 export interface ReportObservation {
   id: string
@@ -22,6 +24,7 @@ export interface ReportObservation {
   helpUrl?: string
   selector: string
   html?: string
+  contrast?: ContrastMeasure
   startedAt: string
   completedAt: string
 }
@@ -35,6 +38,7 @@ export interface ReportOccurrence {
   selector: string
   reviewStatus: FindingReviewStatus
   reviewOutdated: boolean
+  equivalences?: string[]
   observations: ReportObservation[]
 }
 export interface ReportFinding {
@@ -50,6 +54,30 @@ export interface ReportFinding {
   interpretation: FindingInterpretation
   occurrences: ReportOccurrence[]
   affectedSamples: number
+  // The latest decision that combined all of these occurrences.
+  combined?: DeepReadonly<FindingGroupingDecision>
+}
+export interface GroupingCandidate {
+  id: string
+  reason: 'unverified-element' | 'different-state' | 'conflicting-outcomes' | 'possible-shared-problem' | 'same-text-colour'
+  // The selector or colour that the places have in common.
+  shared: string
+  title: string
+  issueType: string
+  outcome: ObservationOutcome
+  occurrenceIds: string[]
+  findingIds: string[]
+  sampleIds: string[]
+  canCombine: boolean
+}
+// Earlier conclusions about places that the current tool results do not report.
+export interface RetestItem {
+  id: string
+  title: string
+  issueType: string
+  occurrences: ReportOccurrence[]
+  open: number
+  reviewIds: string[]
 }
 export interface ReportGroup {
   id: string
@@ -79,6 +107,11 @@ export interface GroupedReport {
   summary: EvidenceGrouping['summary']
   counts: ReportCounts
   checklist: ChecklistItem[]
+  candidates: GroupingCandidate[]
+  // Verified mappings between engine rules that apply to these results.
+  equivalences: { id: string, issueType: string, reason: string, versions: { readonly [engine: string]: readonly string[] } }[]
+  retests: RetestItem[]
+  repairs: PresentedRepair[]
   findingReviews: PresentedFindingReview[]
   findings: ReportFinding[]
   elements: ReportGroup[]

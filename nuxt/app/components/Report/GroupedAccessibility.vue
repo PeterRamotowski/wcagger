@@ -4,17 +4,20 @@ import type { DeepReadonly } from 'vue'
 import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
 import type { FindingGroupingDecision } from '~~/shared/types/scanEvidence'
 import type { FindingReview } from '~~/shared/types/findingReview'
-import type { ReportReview } from '~~/shared/types/report'
+import type { RepairRecommendation } from '~~/shared/types/repair'
 import { groupedReport } from '~~/app/utils/groupedReport'
 import { EVIDENCE_KINDS, REVIEW_LEVELS } from '~~/shared/utils/findingReviews'
 import { ASSESSMENT_METHODS } from '~~/shared/utils/manualAssessments'
 import { REVIEW_COUNTS } from '~~/shared/utils/reportCounts'
-import { buildChecklist, reviewQueue } from '~~/shared/utils/reviewQueue'
+import { buildChecklist, inSample, reviewQueue } from '~~/shared/utils/reviewQueue'
+import GroupingPanel from './GroupingPanel.vue'
 import PromptChecklist from './PromptChecklist.vue'
+import RepairPanel from './RepairPanel.vue'
+import RetestList from './RetestList.vue'
 import { filterReportFindings } from '~~/shared/utils/reportPresentation'
 
 const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults>, busy: boolean, error?: string | null }>()
-const emit = defineEmits<{ decision: [value: FindingGroupingDecision], review: [value: FindingReview], pending: [value: boolean] }>()
+const emit = defineEmits<{ decision: [value: FindingGroupingDecision], review: [value: FindingReview], repair: [value: RepairRecommendation], pending: [value: boolean] }>()
 const report = computed(() => groupedReport(props.results))
 const view = ref(props.results.evidence.evaluation ? 'queue' : 'findings')
 const outcome = ref('')
@@ -27,15 +30,11 @@ const sample = ref('')
 const priority = ref('')
 const method = ref('')
 const selected = ref<string[]>([])
-const reviewer = ref('')
-const reason = ref('')
 const findings = computed(() => filterReportFindings(report.value.findings, { outcome: outcome.value, source: source.value, criterion: criterion.value, issueType: issueType.value, evidence: evidence.value, review: reviewStatus.value, sample: sample.value, priority: priority.value, method: method.value }))
 const issueTypes = computed(() => [...new Set(report.value.findings.map(item => item.issueType))].sort())
 const sources = computed(() => [...new Set(report.value.findings.flatMap(item => item.sources))].sort())
 const criteria = computed(() => [...new Set(report.value.findings.flatMap(item => item.criteria))].sort())
 const selectedFindings = computed(() => report.value.findings.filter(item => selected.value.includes(item.id)))
-const selectedOccurrences = computed(() => selectedFindings.value.flatMap(item => item.occurrences.map(member => member.id)))
-const canCombine = computed(() => selectedFindings.value.length > 1 && new Set(selectedFindings.value.map(item => item.issueType)).size === 1 && new Set(selectedFindings.value.map(item => item.outcome)).size === 1)
 // A draft review belongs to the finding as shown, so filters and grouping wait until it is recorded or cancelled.
 const drafts = ref<string[]>([])
 const setDraft = (id: string, active: boolean) => {
@@ -54,16 +53,14 @@ const recordReview = async (value: FindingReview) => {
   // A reviewed finding can leave the queue; keep keyboard users at the next task instead of losing their place.
   if (document.activeElement === document.body) queueStatus.value?.focus()
 }
-const ready = computed(() => reviewer.value.trim() && reason.value.trim() && !props.busy)
-const pending = computed(() => report.value.reviews.filter(item => !item.resolved))
 const PAGE_SIZE = 25
 const visible = ref(PAGE_SIZE)
-const visibleReviews = ref(PAGE_SIZE)
 const samplePage = computed(() => report.value.pages.find(page => page.id === sample.value))
 const checklist = computed(() => {
   const items = ['queue', 'findings'].includes(view.value) ? buildChecklist(findings.value, report.value.evaluationReview?.criteria, sample.value) : []
   return view.value === 'queue' ? items.filter(item => item.openSampleIds.length) : items
 })
+const retests = computed(() => report.value.retests.filter(item => (view.value !== 'queue' || item.open > 0) && (!sample.value || item.occurrences.some(occurrence => inSample(occurrence, sample.value))) && (!issueType.value || item.issueType === issueType.value)))
 const queue = computed(() => view.value === 'queue' ? reviewQueue(findings.value, sample.value) : [])
 const queueCount = computed(() => queue.value.reduce((sum, group) => sum + group.findings.length, 0))
 const groups = computed(() => {
@@ -99,14 +96,8 @@ watch([view, outcome, source, criterion, issueType, evidence, reviewStatus, samp
 const choose = (id: string, checked: boolean) => {
   selected.value = checked ? [...new Set([...selected.value, id])] : selected.value.filter(item => item !== id)
 }
-const submit = (action: FindingGroupingDecision['action'], ids = selectedOccurrences.value) => {
-  if (!ready.value || !ids.length) return
-  emit('decision', { id: globalThis.crypto?.randomUUID?.() ?? 'review-' + Date.now() + '-' + Math.random().toString(36).slice(2), action, occurrenceIds: [...new Set(ids)], reviewer: reviewer.value.trim(), reason: reason.value.trim(), timestamp: new Date().toISOString() })
-}
-const review = (item: ReportReview, action: FindingGroupingDecision['action']) => submit(action, item.occurrenceIds)
 watch(() => props.results.evidence.grouping, () => {
   selected.value = []
-  reason.value = ''
 })
 </script>
 
@@ -170,7 +161,7 @@ watch(() => props.results.evidence.grouping, () => {
         v-model="reviewStatus"
         class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
       ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in REVIEW_COUNTS"
+        v-for="value in REVIEW_COUNTS.filter(item => item !== 'retest')"
         :key="value"
         :value="value"
       >{{ $t('count_review_' + value) }}</option></select></label>
@@ -219,7 +210,10 @@ watch(() => props.results.evidence.grouping, () => {
       data-review-queue
     >
       <p class="font-semibold">
-        <template v-if="queue[0]">
+        <template v-if="retests[0]">
+          {{ $t('queue_next') }}: {{ $t('retest_record') }} – {{ retests[0].title }}
+        </template>
+        <template v-else-if="queue[0]">
           {{ $t('queue_next') }}: {{ $t('queue_task_' + queue[0].task) }} – {{ queue[0].findings[0]!.title }}
         </template>
         <template v-else-if="checklist[0]">
@@ -243,116 +237,33 @@ watch(() => props.results.evidence.grouping, () => {
       </template>
       {{ $t('group_exports_all') }}
     </p>
-    <details
-      v-if="report.findings.length"
-      class="rounded-lg border border-gray-200 bg-slate-50 p-4"
-      :open="selected.length > 0 || undefined"
-    >
-      <summary class="cursor-pointer font-semibold">
-        {{ $t('group_review_grouping') }} ({{ pending.length }})
-      </summary>
-      <p class="mt-3 text-sm text-gray-700">
-        {{ $t('group_review_help') }}
-      </p>
-      <fieldset
-        :disabled="busy || drafts.length > 0"
-        class="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere]"
-      >
-        <label class="block text-sm font-medium">{{ $t('group_reviewer') }}<input
-          v-model="reviewer"
-          type="text"
-          class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-          maxlength="200"
-        ></label>
-        <label class="block text-sm font-medium">{{ $t('group_reason') }}<textarea
-          v-model="reason"
-          class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-          rows="2"
-          maxlength="2000"
-        /></label>
-        <p class="text-sm">
-          {{ $t('group_selected', { count: selected.length }) }}
-        </p>
-        <div class="flex flex-wrap gap-3">
-          <button
-            type="button"
-            :disabled="!ready || !canCombine"
-            class="rounded bg-blue-700 px-3 py-2 text-sm text-white disabled:opacity-50"
-            @click="submit('combine')"
-          >
-            {{ $t('group_combine_selected') }}
-          </button>
-          <button
-            type="button"
-            :disabled="!ready || !selectedOccurrences.length"
-            class="rounded border border-gray-400 px-3 py-2 text-sm disabled:opacity-50"
-            @click="submit('separate')"
-          >
-            {{ $t('group_separate_selected') }}
-          </button>
-        </div>
-        <p class="text-xs text-gray-600">
-          {{ $t('group_combine_help') }}
-        </p>
-        <div
-          v-for="item in pending.slice(0, visibleReviews)"
-          :key="item.id"
-          class="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
-        >
-          <p class="font-medium">
-            {{ $t('group_review_' + item.reason.replaceAll('-', '_')) }}
-          </p>
-          <p
-            v-for="observation in item.observations"
-            :key="observation.id"
-          >
-            {{ observation.source }} · {{ observation.ruleId }} · {{ $t('group_outcome_' + observation.outcome) }}<code class="ml-2 break-all">{{ observation.selector }}</code>
-          </p>
-          <div class="flex flex-wrap gap-3">
-            <button
-              v-if="item.canCombine"
-              type="button"
-              :disabled="!ready"
-              class="rounded border border-gray-400 bg-white px-3 py-2 disabled:opacity-50"
-              @click="review(item, 'combine')"
-            >
-              {{ $t('group_confirm_same_problem') }}
-            </button>
-            <button
-              type="button"
-              :disabled="!ready || !item.occurrenceIds.length"
-              class="rounded border border-gray-400 bg-white px-3 py-2 disabled:opacity-50"
-              @click="review(item, 'separate')"
-            >
-              {{ $t('group_keep_separate') }}
-            </button>
-          </div>
-        </div>
-        <button
-          v-if="pending.length > visibleReviews"
-          type="button"
-          class="rounded border border-gray-400 px-3 py-2 text-sm"
-          data-more-reviews
-          @click="visibleReviews += PAGE_SIZE"
-        >
-          {{ $t('group_show_more', { shown: visibleReviews, total: pending.length }) }}
-        </button>
-      </fieldset>
-      <p
-        v-if="error"
-        role="alert"
-        class="mt-3 text-sm text-red-800"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-if="busy"
-        role="status"
-        class="mt-3 text-sm"
-      >
-        {{ $t('group_updating') }}
-      </p>
-    </details>
+    <GroupingPanel
+      :report="report"
+      :selected="selectedFindings"
+      :busy="busy"
+      :disabled="drafts.length > 0"
+      :error="error"
+      @decision="emit('decision', $event)"
+    />
+    <RepairPanel
+      v-if="report.evaluation"
+      :report="report"
+      :selected="selectedFindings"
+      :busy="busy"
+      :disabled="drafts.some(id => id !== 'repair')"
+      @repair="emit('repair', $event)"
+      @select="selected = $event"
+      @pending="setDraft('repair', $event)"
+    />
+    <RetestList
+      v-if="report.evaluation && ['queue', 'findings'].includes(view)"
+      :items="retests"
+      :report="report"
+      :busy="busy"
+      :review-defaults="reviewDefaults"
+      @review="recordReview"
+      @pending="setDraft"
+    />
     <div class="space-y-6">
       <section
         v-for="group in visibleGroups"
@@ -450,7 +361,9 @@ watch(() => props.results.evidence.grouping, () => {
         :key="decision.id"
         class="mt-2 break-words text-sm"
       >
-        {{ decision.reviewer }} · {{ decision.timestamp }} · {{ $t('group_action_' + decision.action) }}: {{ decision.reason }}
+        {{ decision.reviewer }} · {{ decision.timestamp }} · {{ $t('group_action_' + decision.action) }} ({{ $t('group_occurrences') }}: {{ decision.occurrenceIds.length }}): <template v-if="decision.cause">
+          {{ $t('cause_kind_' + decision.cause.kind) }}, {{ decision.cause.reference }}.
+        </template> {{ decision.reason }}
       </p>
     </details>
   </div>

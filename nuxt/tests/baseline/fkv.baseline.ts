@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { parse } from 'csv-parse/sync'
 import type { DeepReadonly } from 'vue'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { AccessibilityCheckResults, ExportData } from '~~/shared/types/accessibility'
@@ -70,12 +71,17 @@ describe('fkv.pl capture of 24 October 2026', () => {
   it('reproduces the captured JSON and CSV exports apart from review information added later', () => {
     const exported = prepareExportData(immutable(results))
     expect(exported.report.findingReviews).toEqual([])
-    const added = new Set(['checklist', 'findingReviews', 'interpretation', 'impacts', 'reviewStatus', 'reviewOutdated', 'automated', 'byCriterion'])
-    const earlier = JSON.parse(JSON.stringify({ ...exported.report, counts: undefined }), (key, value) => added.has(key) ? undefined : value)
+    const added = new Set(['checklist', 'findingReviews', 'interpretation', 'impacts', 'reviewStatus', 'reviewOutdated', 'automated', 'byCriterion', 'contrast', 'combined', 'equivalences', 'retests', 'repairs'])
+    const earlier = JSON.parse(JSON.stringify({ ...exported.report, counts: undefined, candidates: undefined }), (key, value) => added.has(key) ? undefined : value)
     expect(sha256(generateJSONContent({ ...exported, report: earlier }))).toBe(sha256(readCapture('fkv-report.json')))
-    const csv = generateCSVContent(exported).replace(/^"(?:count|checklist-item)",.*\n/gm, '').replace(/,""automated"":""[a-z-]+""/g, '')
-      .replace(/,""engineImpacts"":\[[^\]]*\],""interpretation"":\{.*?""reviewIds"":\[\]\}/g, '')
-    expect(sha256(csv)).toBe(sha256(readCapture('fkv-report.csv')))
+    // Compare records, not text: new fields are removed from the details column and everything else must be identical.
+    const rows = (text: string) => (parse(text) as string[][]).filter(row => !['count', 'checklist-item', 'grouping-suggestion'].includes(row[0]!)).map(row => row.map((cell, index) => {
+      if (index !== 16 || !cell.startsWith('{') || row[0] === 'observation') return cell
+      return JSON.stringify(JSON.parse(cell, (key, value) => added.has(key) || ['engineImpacts', 'combinedBy', 'cause'].includes(key) ? undefined : value))
+    }))
+    const captured = rows(readCapture('fkv-report.csv').toString('utf8'))
+    expect(captured.length).toBeGreaterThan(16000)
+    expect(sha256(JSON.stringify(rows(generateCSVContent(exported))))).toBe(sha256(JSON.stringify(captured)))
   })
 
   it('separates tool results by type without turning any of them into a conclusion', () => {
@@ -89,6 +95,25 @@ describe('fkv.pl capture of 24 October 2026', () => {
     expect(findings.filter(item => item.outcome === 'notice').every(item => item.interpretation.evidence === 'manual-prompt')).toBe(true)
   })
 
+  it('turns thousands of similar pairs into a short list of possible shared problems', () => {
+    const decided = buildGroupedReport(immutable(results))
+    const undecided = buildGroupedReport(immutable({ ...results, evidence: { ...results.evidence, grouping: groupScanEvidence(results.evidence) } }))
+    expect([decided.reviews.length, decided.candidates.length]).toEqual([3330, 32])
+    // The shared accent colour appears as one suggestion before anyone has combined it.
+    expect(undecided.candidates.find(item => item.reason === 'same-text-colour' && item.shared === '#ff4d2e')!.occurrenceIds).toHaveLength(262)
+  })
+
+  it('matches Axe and HTMLCS contrast failures once engine versions are recorded', () => {
+    const runs = results.evidence.runs.map(run => run.engine === 'htmlcs' ? { ...run, engineVersion: '2.6.0' } : run)
+    const grouped = groupScanEvidence({ runs, observations: results.evidence.observations })
+    const matched = grouped.occurrences.filter(item => item.equivalences?.includes('contrast-measurement'))
+    expect(matched).toHaveLength(262)
+    expect(grouped.summary.observedOccurrences).toBe(expected.before.observedOccurrences - 262)
+    expect(grouped.occurrences.flatMap(item => item.observationIds)).toHaveLength(expected.before.actionableObservations)
+    // The five failures that Axe could not decide stay separate.
+    expect(grouped.occurrences.filter(item => /G18\.Fail$/.test(item.issueType))).toHaveLength(5)
+  })
+
   it.each([
     ['chart semantics', 'finding-35ac3450', 48], ['pointer targets', 'finding-fd0e26cf', 6], ['pagination structure', 'finding-2d838ff7', undefined],
   ])('keeps the engine result for %s when its impact is recorded as unresolved', (_label, id, size) => {
@@ -98,7 +123,7 @@ describe('fkv.pl capture of 24 October 2026', () => {
     const review = createFindingReview('review', { status: 'unresolved', rationale: 'User impact or an exception still needs examination', reviewer: 'Baseline check', environment: 'Captured data only', methods: ['browser-check'] }, finding, finding.occurrences.map(item => item.sampleId), report.evaluation!, report.runs)
     const reviewed = { ...results, evidence: { ...results.evidence, evaluation: { ...results.evidence.evaluation!, findingReviews: [review] } } }
     const after = buildGroupedReport(immutable(reviewed))
-    expect(after.findings.find(item => item.id === finding.id)).toEqual({ ...finding, occurrences: finding.occurrences.map(item => ({ ...item, reviewStatus: 'unresolved' })), interpretation: { ...finding.interpretation, status: 'unresolved', methods: ['browser-check'], occurrences: { awaiting: 0, confirmed: 0, unresolved: finding.occurrences.length, rejected: 0 }, reviewIds: ['review'] } })
+    expect(after.findings.find(item => item.id === finding.id)).toEqual({ ...finding, occurrences: finding.occurrences.map(item => ({ ...item, reviewStatus: 'unresolved' })), interpretation: { ...finding.interpretation, status: 'unresolved', methods: ['browser-check'], occurrences: { awaiting: 0, confirmed: 0, unresolved: finding.occurrences.length, rejected: 0, fixed: 0 }, reviewIds: ['review'] } })
     expect(finding.outcome).toBe('violation')
     expect(after.manual!.counts).toEqual(report.manual!.counts)
     expect([after.counts.reviews.unresolved.findings, after.counts.reviews.awaiting.findings]).toEqual([1, 218])

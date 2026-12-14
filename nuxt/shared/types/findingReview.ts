@@ -3,7 +3,7 @@ import type { AssessmentMethod } from './manualAssessment'
 // What a tool reported. This never changes when an evaluator reviews the result.
 export type EvidenceKind = 'detected-failure' | 'undecided-check' | 'manual-prompt'
 // What an evaluator concluded. Criterion outcomes are recorded separately as manual assessments.
-export type FindingReviewStatus = 'awaiting' | 'confirmed' | 'unresolved' | 'rejected'
+export type FindingReviewStatus = 'awaiting' | 'confirmed' | 'unresolved' | 'rejected' | 'fixed'
 export type ReviewLevel = 'low' | 'medium' | 'high'
 
 export interface ReviewedOccurrence {

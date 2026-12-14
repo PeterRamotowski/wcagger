@@ -13,6 +13,7 @@ const props = defineProps<{ finding: ReportFinding, evidence: DeepReadonly<ScanE
 const emit = defineEmits<{ select: [id: string, checked: boolean], review: [value: FindingReview], pending: [id: string, value: boolean] }>()
 const reviews = computed(() => (props.report?.findingReviews ?? []).filter(review => props.finding.interpretation.reviewIds.includes(review.id)).reverse())
 const sampleNames = (ids: string[]) => [...new Set(ids)].map(id => props.report?.evaluation?.samples.find(sample => sample.id === id)?.name || props.report?.evaluation?.samples.find(sample => sample.id === id)?.url || id).join(', ')
+const repairs = computed(() => (props.report?.repairs ?? []).filter(item => item.findingIds.includes(props.finding.id)))
 const occurrences = computed(() => props.finding.occurrences.filter(item => !props.occurrenceIds || props.occurrenceIds.includes(item.id)))
 const sources = computed(() => [...new Set(occurrences.value.flatMap(item => item.observations.map(observation => observation.source)))])
 const engines = computed(() => new Set(occurrences.value.flatMap(item => item.observations.map(observation => observation.engine)).filter(engine => engine !== 'unknown')).size)
@@ -71,6 +72,21 @@ const original = (id: string) => JSON.stringify(toRaw(props.evidence).observatio
         >
           WCAG: {{ finding.criteria.join(', ') }}
         </p>
+        <p
+          v-if="finding.combined"
+          class="mt-1 text-sm text-gray-600"
+          data-finding-cause
+        >
+          {{ $t('cause_title') }}: <template v-if="finding.combined.cause">
+            {{ $t('cause_kind_' + finding.combined.cause.kind) }}, {{ finding.combined.cause.reference }}.
+          </template> {{ finding.combined.reason }} ({{ finding.combined.reviewer }})
+        </p>
+        <p
+          v-if="repairs.length"
+          class="mt-1 text-sm text-gray-600"
+        >
+          {{ $t('repair_title') }}: {{ repairs.map(item => item.title).join('; ') }}
+        </p>
         <template v-if="report?.evaluation">
           <p
             class="mt-3 text-sm font-semibold"
@@ -80,7 +96,7 @@ const original = (id: string) => JSON.stringify(toRaw(props.evidence).observatio
             <span
               v-if="finding.interpretation.status === 'mixed'"
               class="font-normal"
-            >({{ (['confirmed', 'unresolved', 'rejected', 'awaiting'] as const).filter(status => finding.interpretation.occurrences[status]).map(status => $t('finding_status_' + status) + ': ' + finding.interpretation.occurrences[status]).join(' · ') }})</span>
+            >({{ (['confirmed', 'unresolved', 'fixed', 'rejected', 'awaiting'] as const).filter(status => finding.interpretation.occurrences[status]).map(status => $t('finding_status_' + status) + ': ' + finding.interpretation.occurrences[status]).join(' · ') }})</span>
           </p>
           <p
             v-if="finding.interpretation.priorities.length"
@@ -183,6 +199,20 @@ const original = (id: string) => JSON.stringify(toRaw(props.evidence).observatio
               </p>
               <p class="mt-1 text-sm text-gray-700">
                 {{ $t('group_state') }}: {{ occurrence.state }}
+              </p>
+              <p
+                v-for="measure in [...new Set(occurrence.observations.flatMap(item => item.contrast?.foreground ? [item.contrast.ratio + ':1 / ' + item.contrast.required + ':1 (' + item.contrast.foreground + ', ' + item.contrast.background + ')'] : []))]"
+                :key="measure"
+                class="mt-1 text-sm"
+              >
+                {{ $t('group_contrast') }}: {{ measure }}
+              </p>
+              <p
+                v-for="rule in occurrence.equivalences"
+                :key="rule"
+                class="mt-1 text-sm"
+              >
+                {{ $t('equivalence_title') }}: {{ $t('equivalence_' + rule) }}
               </p>
               <p
                 v-if="report?.evaluation"

@@ -40,7 +40,7 @@ describe('shared report presentation', () => {
     const initial = buildGroupedReport(scan)
     const review = initial.reviews.find(item => item.observations.every(observation => observation.ruleId === 'button-name'))!
     expect(review.resolved).toBe(false)
-    scan.evidence.grouping = reviewGrouping({ evidence: scan.evidence, decision: { id: 'decision-1', action: 'combine', occurrenceIds: review.occurrenceIds, reviewer: 'Evaluator', reason: 'Same shared component verified', timestamp: scan.timestamp } })
+    scan.evidence.grouping = reviewGrouping({ evidence: scan.evidence, decision: { id: 'decision-1', action: 'combine', cause: { kind: 'component', reference: 'Site header' }, occurrenceIds: review.occurrenceIds, reviewer: 'Evaluator', reason: 'Same shared component verified', timestamp: scan.timestamp } })
     const report = buildGroupedReport(scan)
     expect(report.reviews.find(item => item.id === review.id)?.resolved).toBe(true)
     expect(report.findings.find(item => item.issueType === 'axe:button-name')?.occurrences).toHaveLength(2)

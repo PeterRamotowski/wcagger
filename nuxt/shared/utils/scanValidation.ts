@@ -1,4 +1,6 @@
-import type { FindingGroupingDecision, ScanEvidence } from '../types/scanEvidence'
+import type { FindingGroupingDecision, GroupingCauseKind, ScanEvidence } from '../types/scanEvidence'
+
+export const GROUPING_CAUSES: GroupingCauseKind[] = ['component', 'design-token', 'template', 'content', 'same-element', 'other']
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -9,9 +11,10 @@ function strings(value: unknown): value is string[] {
 function hasStrings(value: unknown, keys: string[]): boolean {
   return record(value) && keys.every(key => typeof value[key] === 'string')
 }
-function validDecision(value: unknown): value is FindingGroupingDecision {
+export function validDecision(value: unknown): value is FindingGroupingDecision {
   return record(value) && ['combine', 'separate'].includes(String(value.action)) && strings(value.occurrenceIds)
     && ['id', 'reviewer', 'timestamp', 'reason'].every(key => typeof value[key] === 'string')
+    && (value.cause === undefined || (value.action === 'combine' && record(value.cause) && GROUPING_CAUSES.includes(value.cause.kind as GroupingCauseKind) && typeof value.cause.reference === 'string' && !!value.cause.reference.trim() && value.cause.reference.length <= 500))
 }
 function validElement(value: unknown): boolean {
   if (value === undefined) return true

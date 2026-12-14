@@ -1,13 +1,13 @@
 import type { DeepReadonly } from 'vue'
 import type { Evaluation } from '../types/evaluation'
 import type { EvidenceKind, FindingInterpretation, FindingReview, FindingReviewStatus, PresentedFindingReview, ReviewLevel } from '../types/findingReview'
-import type { ReportFinding } from '../types/report'
+import type { ReportFinding, ReportOccurrence, RetestItem } from '../types/report'
 import type { AssessmentMethod } from '../types/manualAssessment'
 import type { EngineRun, ObservationOutcome } from '../types/scanEvidence'
 import { ASSESSMENT_METHODS, assessmentBasis } from './manualAssessments'
 
 export const EVIDENCE_KINDS: EvidenceKind[] = ['detected-failure', 'undecided-check', 'manual-prompt']
-export const FINDING_REVIEW_STATUSES: FindingReviewStatus[] = ['awaiting', 'confirmed', 'unresolved', 'rejected']
+export const FINDING_REVIEW_STATUSES: FindingReviewStatus[] = ['awaiting', 'confirmed', 'unresolved', 'rejected', 'fixed']
 export const REVIEW_LEVELS: ReviewLevel[] = ['high', 'medium', 'low']
 export const MAX_FINDING_REVIEWS = 2000
 
@@ -15,6 +15,10 @@ export const MAX_FINDING_REVIEWS = 2000
 export function evidenceKind(outcome: ObservationOutcome): EvidenceKind {
   return outcome === 'violation' ? 'detected-failure' : outcome === 'notice' ? 'manual-prompt' : 'undecided-check'
 }
+
+export const needsTest = (status: string) => ['confirmed', 'rejected', 'fixed'].includes(status)
+// Only something once found to be a problem or concern can be recorded as fixed.
+export const canBeFixed = (item: DeepReadonly<Pick<ReportOccurrence, 'reviewStatus' | 'reviewOutdated'>>) => ['confirmed', 'unresolved', 'fixed'].includes(item.reviewStatus) || item.reviewOutdated
 
 export function normalizeFindingReviews(input: unknown): FindingReview[] {
   const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -53,7 +57,7 @@ export function normalizeFindingReviews(input: unknown): FindingReview[] {
     }
     if (!Number.isFinite(Date.parse(review.reviewedAt)) || reviewIds.has(review.id) || new Set(occurrences.map(item => item.id)).size !== occurrences.length) throw new Error('Invalid or duplicate finding review')
     if (occurrences.some(item => !samples.some(sample => sample.sampleId === item.sampleId))) throw new Error('A finding review must capture the context of every sample it covers')
-    if (['confirmed', 'rejected'].includes(review.status) && (!review.methods.length || !review.environment.trim())) throw new Error('Confirming or rejecting a result requires a testing method and environment')
+    if (needsTest(review.status) && (!review.methods.length || !review.environment.trim())) throw new Error('Confirming, rejecting or closing a result requires a testing method and environment')
     reviewIds.add(review.id)
     return review
   })
@@ -63,8 +67,9 @@ type Draft = Pick<FindingReview, 'status' | 'rationale' | 'reviewer' | 'environm
 const runIdsFor = (runs: DeepReadonly<EngineRun>[], sampleId: string) => runs.filter(run => run.sampleId === sampleId).map(run => run.id)
 
 // Covers only the chosen samples, and never assesses any criterion.
-export function createFindingReview(id: string, draft: Draft, finding: DeepReadonly<ReportFinding>, sampleIds: string[], evaluation: DeepReadonly<Evaluation>, runs: DeepReadonly<EngineRun>[]): FindingReview {
+export function createFindingReview(id: string, draft: Draft, finding: DeepReadonly<Pick<ReportFinding, 'issueType' | 'title' | 'occurrences'>>, sampleIds: string[], evaluation: DeepReadonly<Evaluation>, runs: DeepReadonly<EngineRun>[]): FindingReview {
   const occurrences = finding.occurrences.filter(item => sampleIds.includes(item.sampleId))
+  if (draft.status === 'fixed' && !occurrences.every(canBeFixed)) throw new Error('Only an earlier confirmed or unresolved result can be recorded as fixed')
   const contexts = [...new Set(occurrences.map(item => item.sampleId))].map(sampleId => ({ sampleId, ...assessmentBasis(evaluation, sampleId, runIdsFor(runs, sampleId)) }))
   return normalizeFindingReviews([{
     ...draft, schemaVersion: 1, id, reviewedAt: new Date().toISOString(), issueType: finding.issueType, title: finding.title,
@@ -74,10 +79,16 @@ export function createFindingReview(id: string, draft: Draft, finding: DeepReado
 }
 
 // Rescans give occurrences new IDs, so earlier reviews are recognized by what and where they reviewed.
-const placeKey = (issueType: string, item: { sampleId: string, stateId: string, selector: string }) => JSON.stringify([issueType, item.sampleId, item.stateId, item.selector])
+export const placeKey = (issueType: string, item: { sampleId: string, stateId: string, selector: string }) => JSON.stringify([issueType, item.sampleId, item.stateId, item.selector])
+// Engines describe one element with different selectors, and a verified mapping can change the issue type.
+export function occurrencePlaces(issueType: string, occurrence: Pick<ReportOccurrence, 'sampleId' | 'stateId' | 'selector' | 'observations'>): string[] {
+  const types = [issueType, ...occurrence.observations.map(item => item.engine + ':' + item.ruleId)]
+  const selectors = [occurrence.selector, ...occurrence.observations.map(item => item.selector)]
+  return [...new Set(types.flatMap(type => selectors.map(selector => placeKey(type, { ...occurrence, selector }))))]
+}
 
 type Unreviewed = Omit<ReportFinding, 'interpretation' | 'occurrences'> & { occurrences: Omit<ReportFinding['occurrences'][number], 'reviewStatus' | 'reviewOutdated'>[] }
-export function interpretFindings(findings: Unreviewed[], evaluation: DeepReadonly<Evaluation & { findingReviews?: FindingReview[] }> | undefined, runs: DeepReadonly<EngineRun>[]): { findings: ReportFinding[], reviews: PresentedFindingReview[] } {
+export function interpretFindings(findings: Unreviewed[], evaluation: DeepReadonly<Evaluation & { findingReviews?: FindingReview[] }> | undefined, runs: DeepReadonly<EngineRun>[]): { findings: ReportFinding[], reviews: PresentedFindingReview[], retests: RetestItem[] } {
   const contexts = new Map<string, ReturnType<typeof assessmentBasis>>()
   const context = (sampleId: string) => {
     if (!contexts.has(sampleId)) contexts.set(sampleId, assessmentBasis(evaluation!, sampleId, runIdsFor(runs, sampleId)))
@@ -106,13 +117,13 @@ export function interpretFindings(findings: Unreviewed[], evaluation: DeepReadon
   }
   const order = new Map(reviews.map((review, index) => [review.id, index]))
   const interpreted = findings.map((finding) => {
-    const counts: FindingInterpretation['occurrences'] = { awaiting: 0, confirmed: 0, unresolved: 0, rejected: 0 }
+    const counts: FindingInterpretation['occurrences'] = { awaiting: 0, confirmed: 0, unresolved: 0, rejected: 0, fixed: 0 }
     const ids = new Set<string>()
     const applied = new Set<PresentedFindingReview>()
     let outdated = 0
     const occurrences = finding.occurrences.map((occurrence) => {
       const direct = byOccurrence.get(occurrence.id) ?? []
-      const earlier = earlierByPlace.get(placeKey(finding.issueType, occurrence)) ?? []
+      const earlier = earlierByPlace.size ? [...new Set(occurrencePlaces(finding.issueType, occurrence).flatMap(place => earlierByPlace.get(place) ?? []))].sort((a, b) => order.get(a.id)! - order.get(b.id)!) : []
       for (const review of [...direct, ...earlier]) ids.add(review.id)
       const latest = direct[direct.length - 1]
       const current = latest && !latest.staleSampleIds.includes(occurrence.sampleId)
@@ -128,5 +139,32 @@ export function interpretFindings(findings: Unreviewed[], evaluation: DeepReadon
     const interpretation: FindingInterpretation = { evidence: evidenceKind(finding.outcome), status: used.length === 1 ? used[0]! : 'mixed', occurrences: counts, outdated, priorities: REVIEW_LEVELS.filter(level => [...applied].some(review => review.priority === level)), methods: ASSESSMENT_METHODS.filter(method => [...applied].some(review => review.methods.includes(method))), reviewIds: [...ids].sort((a, b) => order.get(a)! - order.get(b)!) }
     return { ...finding, occurrences, interpretation }
   })
-  return { findings: interpreted, reviews }
+  return { findings: interpreted, reviews, retests: evaluation && reviews.length ? retestItems(interpreted, reviews, evaluation, runs) : [] }
+}
+
+// A missing tool result is not proof of a fix, so each earlier problem stays open until someone retests that place.
+function retestItems(findings: ReportFinding[], reviews: PresentedFindingReview[], evaluation: DeepReadonly<Evaluation>, runs: DeepReadonly<EngineRun>[]): RetestItem[] {
+  const present = new Set(findings.flatMap(finding => finding.occurrences.flatMap(item => [item.id, ...occurrencePlaces(finding.issueType, item)])))
+  const samples = new Map(evaluation.samples.filter(sample => runs.some(run => run.sampleId === sample.id)).map(sample => [sample.id, sample]))
+  const places = new Map<string, { origin: PresentedFindingReview, latest: PresentedFindingReview, item: PresentedFindingReview['occurrences'][number], reviewIds: string[] }>()
+  for (const review of reviews) {
+    for (const item of review.occurrences) {
+      const key = placeKey(review.issueType, item)
+      if (samples.get(item.sampleId)?.state.id !== item.stateId || present.has(item.id) || present.has(key)) continue
+      const place = places.get(key)
+      places.set(key, { origin: place?.origin ?? review, latest: review, item, reviewIds: [...(place?.reviewIds ?? []), review.id] })
+    }
+  }
+  const items = new Map<string, RetestItem>()
+  for (const { origin, latest, item, reviewIds } of places.values()) {
+    if (!['confirmed', 'unresolved', 'fixed'].includes(latest.status)) continue
+    const sample = samples.get(item.sampleId)!
+    const stale = latest.staleSampleIds.includes(item.sampleId)
+    const entry = items.get(origin.id) ?? { id: origin.id, title: origin.title, issueType: origin.issueType, occurrences: [], open: 0, reviewIds: [] }
+    entry.occurrences.push({ id: item.id, sampleId: sample.id, stateId: item.stateId, url: sample.url, sampleName: sample.name, state: sample.state.description, selector: item.selector, reviewStatus: stale ? 'awaiting' : latest.status, reviewOutdated: stale, observations: [] })
+    if (stale || latest.status === 'unresolved') entry.open++
+    entry.reviewIds = [...new Set([...entry.reviewIds, ...reviewIds])]
+    items.set(origin.id, entry)
+  }
+  return [...items.values()]
 }

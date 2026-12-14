@@ -2,6 +2,7 @@ import type { CandidateInspection } from './candidateInspection'
 import type { ReportingNotes } from './evaluationReport'
 import type { ManualAssessment } from './manualAssessment'
 import type { FindingReview } from './findingReview'
+import type { RepairRecommendation } from './repair'
 import type { EvaluationExecution } from './evaluationJob'
 import type { ScanSample } from './scanEvidence'
 import type { AccessibilityCheckResults } from './accessibility'
@@ -37,6 +38,7 @@ export interface EvaluationSnapshot extends Evaluation {
   reporting?: ReportingNotes
   manualAssessments?: ManualAssessment[]
   findingReviews?: FindingReview[]
+  repairs?: RepairRecommendation[]
   scannedSampleIds: string[]
   partiallyScannedSampleIds?: string[]
   execution?: EvaluationExecution

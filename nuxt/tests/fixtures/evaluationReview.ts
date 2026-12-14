@@ -60,7 +60,7 @@ export function sharedFindingReviewFixture() {
   })
   const results = combineEvaluationResults({ evaluation, scans })
   const members = results.evidence.grouping!.occurrences.filter(item => item.issueType === 'axe:button-name')
-  results.evidence.grouping = reviewGrouping({ evidence: results.evidence, decision: { id: 'shared-header-review', action: 'combine', occurrenceIds: members.map(item => item.id), reviewer: 'Evaluator', timestamp: '2026-10-24T12:00:00Z', reason: 'Confirmed shared header implementation' } })
+  results.evidence.grouping = reviewGrouping({ evidence: results.evidence, decision: { id: 'shared-header-review', action: 'combine', cause: { kind: 'component', reference: 'Site header' }, occurrenceIds: members.map(item => item.id), reviewer: 'Evaluator', timestamp: '2026-10-24T12:00:00Z', reason: 'Confirmed shared header implementation' } })
   results.evidence.evaluation!.manualAssessments = evaluation.samples.map((sample, index) => ({ schemaVersion: 1, id: 'assessment-' + index, sampleId: sample.id, stateId: sample.state.id, criterionId: '4.1.2', outcome: index === 0 ? 'passed' : 'failed', reviewer: 'Evaluator', reviewedAt: '2026-10-24T12:00:00Z', justification: 'Checked each affected sampled state independently', environment: 'Firefox with NVDA', methods: ['assistive-technology', 'interaction'], notes: '', supportingEvidence: 'Header button checked in each page state', observationIds: [], basis: assessmentBasis(evaluation, sample.id, results.evidence.runs.filter(run => run.sampleId === sample.id).map(run => run.id)) }))
   return results
 }

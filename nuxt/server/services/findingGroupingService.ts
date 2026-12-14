@@ -3,20 +3,10 @@ import type {
   AccessibilityFinding, ElementFindingGroup, EngineRun, EvidenceGrouping,
   FindingGroupingDecision, FindingOccurrence, GroupingReview, ScanEvidence, ScanObservation,
 } from '~~/shared/types/scanEvidence'
+import { equivalenceFor, rawIssueType } from '~~/shared/utils/ruleEquivalence'
 
 function identifier(prefix: string, value: unknown): string {
   return prefix + '-' + createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32)
-}
-
-function issueType(observation: ScanObservation, run: EngineRun): string {
-  // H37 is HTMLCS's specific missing IMG alt-attribute error (1.1.1 sniff).
-  // Keep every other HTMLCS code separate until its equivalence is verified.
-  if (run.engine === 'htmlcs'
-    && /^WCAG2(?:A|AA|AAA)\.Principle1\.Guideline1_1\.1_1_1\.H37$/.test(observation.ruleId)
-    && observation.evidence.kind === 'pa11y'
-    && /^<img\b/i.test(observation.evidence.issue.context ?? '')
-    && !/\s(?:alt|aria-label|aria-labelledby)\s*=/i.test(observation.evidence.issue.context ?? '')) return 'axe:image-alt'
-  return [run.engine === 'unknown' ? run.runner ?? run.tool : run.engine, observation.ruleId].join(':')
 }
 
 function locatorKey(observation: ScanObservation): string | undefined {
@@ -50,6 +40,22 @@ export function groupScanEvidence(evidence: Pick<ScanEvidence, 'runs' | 'observa
   }
   const ordered = [...evidence.observations].sort((a, b) => a.id.localeCompare(b.id))
   const actionable = ordered.filter(item => item.outcome !== 'pass' && item.outcome !== 'inapplicable')
+  // Compare an element only with results from the same unchanged page state.
+  const stateKey = (item: ScanObservation) => {
+    const run = runs.get(item.runId)!
+    const entity = elementKey(item, run)
+    return entity && run.capture?.stable && run.capture.fingerprint ? JSON.stringify([entity, run.capture.fingerprint, item.element?.identity?.signature, run.resolvedUrl, run.standard]) : undefined
+  }
+  const sameElement = new Map<string, { observation: ScanObservation, run: EngineRun }[]>()
+  for (const item of actionable) {
+    const key = stateKey(item)
+    if (!key) continue
+    const members = sameElement.get(key)
+    if (members) members.push({ observation: item, run: runs.get(item.runId)! })
+    else sameElement.set(key, [{ observation: item, run: runs.get(item.runId)! }])
+  }
+  const equivalences = new Map(ordered.map(item => [item.id, equivalenceFor(item, runs.get(item.runId)!, sameElement.get(stateKey(item) ?? '') ?? [])]))
+  const issueType = (item: ScanObservation, run: EngineRun) => equivalences.get(item.id)?.issueType ?? rawIssueType(item, run)
   const matches = new Map<string, ScanObservation[]>()
   for (const item of actionable) {
     const run = runs.get(item.runId)!
@@ -61,6 +67,7 @@ export function groupScanEvidence(evidence: Pick<ScanEvidence, 'runs' | 'observa
   const occurrences: FindingOccurrence[] = [...matches.values()].map((items) => {
     const first = items[0]!
     const run = runs.get(first.runId)!
+    const applied = new Set(items.map(item => runs.get(item.runId)!.engine)).size > 1 ? [...new Set(items.flatMap(item => equivalences.get(item.id)?.id ?? []))] : []
     return {
       id: identifier('occurrence', items.map(item => item.id)),
       findingId: '',
@@ -70,6 +77,7 @@ export function groupScanEvidence(evidence: Pick<ScanEvidence, 'runs' | 'observa
       observationIds: items.map(item => item.id),
       issueType: issueType(first, run),
       outcome: first.outcome,
+      ...(applied.length && { equivalences: applied }),
     }
   })
   const byOccurrence = new Map(occurrences.map(item => [item.id, item]))
@@ -84,6 +92,7 @@ export function groupScanEvidence(evidence: Pick<ScanEvidence, 'runs' | 'observa
       const selectedGroups = new Set([...selected].map(id => membership.get(id)!))
       const members = occurrences.filter(item => selectedGroups.has(membership.get(item.id)!))
       if (new Set(members.map(item => item.issueType)).size !== 1 || new Set(members.map(item => item.outcome)).size !== 1) throw new Error('Different issue types or outcomes cannot be combined')
+      if (decision.cause?.kind === 'same-element' && new Set(members.map(item => item.sampleId + ':' + item.stateId)).size !== 1) throw new Error('One element cannot span different samples or states')
       const key = identifier('combined', members.map(item => item.id).sort())
       for (const member of members) membership.set(member.id, key)
     } else if (decision.action === 'separate') {
