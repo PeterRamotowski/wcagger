@@ -1,3 +1,5 @@
+import { buildReportCounts } from './reportCounts'
+import { buildChecklist, inSample } from './reviewQueue'
 import { interpretFindings } from './findingReviews'
 import { buildEvaluationReview } from './evaluationReporting'
 import { manualAssessmentCoverage } from './manualAssessments'
@@ -6,7 +8,7 @@ import { samplingCoverage, compareSamplingSets } from './sampling'
 import type { DeepReadonly } from 'vue'
 import type { AccessibilityCheckResults } from '../types/accessibility'
 import type { ElementReference, EngineRun, ScanObservation } from '../types/scanEvidence'
-import type { GroupedReport, ReportFinding, ReportGroup, ReportObservation, ReportOccurrence } from '../types/report'
+import type { GroupedReport, ReportFinding, ReportGroup, ReportObservation } from '../types/report'
 
 export function formatLocator(element?: DeepReadonly<ElementReference>): string {
   if (!element) return ''
@@ -58,7 +60,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
   const occurrences = new Map(grouping.occurrences.map((item) => {
     const items = item.observationIds.map(id => observations.get(id)!)
     const run = runs.get(items[0]!.runId)!
-    const presented: ReportOccurrence = {
+    const presented = {
       id: item.id, sampleId: item.sampleId, stateId: item.stateId,
       url: run.resolvedUrl, sampleName: evidence.evaluation?.samples.find(sample => sample.id === item.sampleId)?.name,
       state: samples.get(item.sampleId)?.state.id === item.stateId ? samples.get(item.sampleId)!.state.description : item.stateId,
@@ -66,7 +68,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     }
     return [item.id, presented] as const
   }))
-  const grouped: Omit<ReportFinding, 'interpretation'>[] = grouping.findings.map((item) => {
+  const grouped = grouping.findings.map((item) => {
     const members = item.occurrenceIds.map(id => occurrences.get(id)!)
     const items = members.flatMap(member => member.observations)
     const preferred = items.find(observation => runs.get(observation.runId)?.tool === 'axe') ?? items[0]!
@@ -81,7 +83,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
   })
   const rank: Record<string, number> = { violation: 0, incomplete: 1, unknown: 2, warning: 3, notice: 4 }
   grouped.sort((a, b) => (rank[a.outcome] ?? 5) - (rank[b.outcome] ?? 5) || a.issueType.localeCompare(b.issueType))
-  const { findings, reviews: findingReviews, summary: interpretation } = interpretFindings(grouped, evidence.evaluation, [...evidence.runs])
+  const { findings, reviews: findingReviews } = interpretFindings(grouped, evidence.evaluation, [...evidence.runs])
   const occurrenceFinding = new Map(grouping.occurrences.map(item => [item.id, item.findingId]))
   const observationOccurrence = new Map(grouping.occurrences.flatMap(item => item.observationIds.map(id => [id, item.id] as const)))
   const groups = new Map<string, ReportGroup>()
@@ -101,6 +103,20 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
   const unlocated = [...occurrences.values()].filter(item => !known.has(item.id))
   if (unlocated.length) elements.push({ id: 'unresolved-elements', label: '', findingIds: [...new Set(unlocated.map(item => occurrenceFinding.get(item.id)!))], occurrenceIds: unlocated.map(item => item.id) })
   const byFinding = new Map(grouping.findings.map(item => [item.id, item]))
+  const coverage = new Map<string, GroupedReport['automatedChecks']['byCriterion'][number]>()
+  for (const item of evidence.observations) {
+    if (item.outcome !== 'pass' && item.outcome !== 'inapplicable') continue
+    const run = runs.get(item.runId)!
+    for (const criterionId of observations.get(item.id)!.criteria) {
+      const key = JSON.stringify([run.sampleId, run.stateId, criterionId])
+      const entry = coverage.get(key) ?? { sampleId: run.sampleId, stateId: run.stateId, criterionId, passed: 0, inapplicable: 0 }
+      entry[item.outcome === 'pass' ? 'passed' : 'inapplicable']++
+      coverage.set(key, entry)
+    }
+  }
+  const passed = evidence.observations.filter(item => item.outcome === 'pass').length
+  const inapplicable = evidence.observations.filter(item => item.outcome === 'inapplicable').length
+  const observationCounts = { total: evidence.observations.length, grouped: grouping.summary.actionableObservations, passed, inapplicable }
   const report: GroupedReport = {
     evaluation: evidence.evaluation,
     manual: evidence.evaluation ? manualAssessmentCoverage(evidence.evaluation, id => evidence.runs.filter(run => run.sampleId === id).map(run => run.id), evidence.observations.map(item => item.id)) : undefined,
@@ -108,10 +124,9 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     planning: evidence.evaluation ? { coverage: samplingCoverage(evidence.evaluation, evidence.evaluation.scannedSampleIds), comparison: compareSamplingSets(evidence.evaluation, findings) } : undefined,
     url: results.url, timestamp: results.timestamp,
     standards: [...new Set([...(evidence.evaluation ? [evidence.evaluation.targetStandard] : []), ...evidence.runs.map(run => run.standard)])], tools: evidence.evaluation?.execution?.tools ? [...evidence.evaluation.execution.tools] : [...new Set(evidence.runs.map(run => run.tool))],
-    summary: { ...grouping.summary }, interpretation, findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
+    summary: { ...grouping.summary }, counts: buildReportCounts(findings, observationCounts), checklist: [], findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
     automatedChecks: {
-      passedObservations: evidence.observations.filter(item => item.outcome === 'pass').length,
-      inapplicableObservations: evidence.observations.filter(item => item.outcome === 'inapplicable').length,
+      passedObservations: passed, inapplicableObservations: inapplicable, byCriterion: [...coverage.values()],
     },
     reviews: grouping.reviews.map((review) => {
       const ids = [...new Set(review.observationIds.flatMap(id => observationOccurrence.get(id) ?? []))]
@@ -128,15 +143,20 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     }),
   }
   report.evaluationReview = buildEvaluationReview(report)
+  report.counts = buildReportCounts(findings, observationCounts, report.evaluationReview)
+  report.checklist = buildChecklist(findings, report.evaluationReview?.criteria)
   return report
 }
 
-export interface FindingFilters { outcome?: string, source?: string, criterion?: string, issueType?: string, evidence?: string, review?: string }
+export interface FindingFilters { outcome?: string, source?: string, criterion?: string, issueType?: string, evidence?: string, review?: string, sample?: string, priority?: string, method?: string }
 export function filterReportFindings(findings: ReportFinding[], filters: FindingFilters): ReportFinding[] {
   return findings.filter(item => (!filters.outcome || item.outcome === filters.outcome)
     && (!filters.issueType || item.issueType === filters.issueType)
     && (!filters.evidence || item.interpretation.evidence === filters.evidence)
-    && (!filters.review || (filters.review === 'outdated' ? item.interpretation.outdated > 0 : item.interpretation.status === filters.review))
+    && (!filters.review || (item.occurrences.some(occurrence => inSample(occurrence, filters.sample) && (filters.review === 'outdated' ? occurrence.reviewOutdated : occurrence.reviewStatus === filters.review)) && (filters.review !== 'awaiting' || item.interpretation.evidence !== 'manual-prompt')))
+    && (!filters.sample || item.occurrences.some(occurrence => inSample(occurrence, filters.sample)))
+    && (!filters.priority || (filters.priority === 'none' ? !item.interpretation.priorities.length : item.interpretation.priorities.some(level => level === filters.priority)))
+    && (!filters.method || item.interpretation.methods.some(method => method === filters.method))
     && (!filters.source || item.sources.includes(filters.source))
     && (!filters.criterion || item.criteria.includes(filters.criterion)))
 }

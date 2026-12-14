@@ -1,3 +1,4 @@
+import type { AutomatedState } from './reportCounts'
 import type { AssessmentOutcome } from './manualAssessment'
 
 export type WorkflowStageKey = 'scope' | 'exploration' | 'sampling' | 'evaluation' | 'reporting'
@@ -27,6 +28,7 @@ export interface CriterionSampleOutcome {
   findingIds: string[]
   occurrenceIds: string[]
   automatedOutcomes: string[]
+  automated: AutomatedState
 }
 export interface CriterionReportRow { id: string, title: string, level: string, url: string, outcome: AssessmentOutcome, samples: CriterionSampleOutcome[] }
 export interface IssueTypeIndex { issueType: string, findingIds: string[], occurrenceIds: string[], sampleIds: string[], criteria: string[] }

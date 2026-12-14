@@ -13,7 +13,7 @@ describe('shared report presentation', () => {
     expect(button.engines).toEqual(['axe'])
     expect(button.occurrences[0]?.observations).toHaveLength(2)
     expect(button.criteria).toContain('4.1.2')
-    expect(report.automatedChecks).toEqual({ passedObservations: 1, inapplicableObservations: 1 })
+    expect(report.automatedChecks).toMatchObject({ passedObservations: 1, inapplicableObservations: 1 })
     expect(report.pages).toHaveLength(1)
     expect(report.elements).toHaveLength(2)
   })

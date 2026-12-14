@@ -40,10 +40,8 @@ export interface FindingInterpretation {
   occurrences: Record<FindingReviewStatus, number>
   // Occurrences whose earlier review no longer applies because evidence, scope or conditions changed.
   outdated: number
+  // Taken from the reviews that currently apply.
+  priorities: ReviewLevel[]
+  methods: AssessmentMethod[]
   reviewIds: string[]
-}
-export interface InterpretationSummary {
-  evidence: Record<EvidenceKind, number>
-  reviews: Record<FindingInterpretation['status'], number>
-  outdated: number
 }

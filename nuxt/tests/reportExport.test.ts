@@ -51,7 +51,7 @@ describe('report exports', () => {
     const data = prepareExportData(reportFixture())
     const html = generateGroupedReportHTML(event(), data.report, 'Europe/Warsaw')
     for (const finding of data.report.findings) expect(html).toContain(finding.title)
-    expect(html).toContain('<span class="number">3</span>Unique findings')
+    expect(html).toContain('Automatically detected failures</th><td class="number">2</td>')
     expect(html).toContain('Pa11y / Axe')
     expect(html).toContain('Pa11y / HTMLCS')
     expect(html).toContain('2026')
@@ -72,7 +72,7 @@ describe('report exports', () => {
     expect(html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;')
   })
 
-  it.each([['pl', 'Unikalne ustalenia'], ['nl', 'Unieke bevindingen']])('localizes grouped PDF labels for %s', (locale, label) => {
+  it.each([['pl', 'Najważniejsze liczby'], ['nl', 'Belangrijkste aantallen']])('localizes grouped PDF labels for %s', (locale, label) => {
     expect(generateGroupedReportHTML(event(locale), prepareExportData(reportFixture()).report)).toContain(label)
   })
 })

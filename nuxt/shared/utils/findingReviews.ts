@@ -1,6 +1,6 @@
 import type { DeepReadonly } from 'vue'
 import type { Evaluation } from '../types/evaluation'
-import type { EvidenceKind, FindingInterpretation, FindingReview, FindingReviewStatus, InterpretationSummary, PresentedFindingReview, ReviewLevel } from '../types/findingReview'
+import type { EvidenceKind, FindingInterpretation, FindingReview, FindingReviewStatus, PresentedFindingReview, ReviewLevel } from '../types/findingReview'
 import type { ReportFinding } from '../types/report'
 import type { AssessmentMethod } from '../types/manualAssessment'
 import type { EngineRun, ObservationOutcome } from '../types/scanEvidence'
@@ -76,7 +76,8 @@ export function createFindingReview(id: string, draft: Draft, finding: DeepReado
 // Rescans give occurrences new IDs, so earlier reviews are recognized by what and where they reviewed.
 const placeKey = (issueType: string, item: { sampleId: string, stateId: string, selector: string }) => JSON.stringify([issueType, item.sampleId, item.stateId, item.selector])
 
-export function interpretFindings(findings: Omit<ReportFinding, 'interpretation'>[], evaluation: DeepReadonly<Evaluation & { findingReviews?: FindingReview[] }> | undefined, runs: DeepReadonly<EngineRun>[]): { findings: ReportFinding[], reviews: PresentedFindingReview[], summary: InterpretationSummary } {
+type Unreviewed = Omit<ReportFinding, 'interpretation' | 'occurrences'> & { occurrences: Omit<ReportFinding['occurrences'][number], 'reviewStatus' | 'reviewOutdated'>[] }
+export function interpretFindings(findings: Unreviewed[], evaluation: DeepReadonly<Evaluation & { findingReviews?: FindingReview[] }> | undefined, runs: DeepReadonly<EngineRun>[]): { findings: ReportFinding[], reviews: PresentedFindingReview[] } {
   const contexts = new Map<string, ReturnType<typeof assessmentBasis>>()
   const context = (sampleId: string) => {
     if (!contexts.has(sampleId)) contexts.set(sampleId, assessmentBasis(evaluation!, sampleId, runIdsFor(runs, sampleId)))
@@ -104,27 +105,28 @@ export function interpretFindings(findings: Omit<ReportFinding, 'interpretation'
     }
   }
   const order = new Map(reviews.map((review, index) => [review.id, index]))
-  const summary: InterpretationSummary = { evidence: { 'detected-failure': 0, 'undecided-check': 0, 'manual-prompt': 0 }, reviews: { awaiting: 0, confirmed: 0, unresolved: 0, rejected: 0, mixed: 0 }, outdated: 0 }
   const interpreted = findings.map((finding) => {
     const counts: FindingInterpretation['occurrences'] = { awaiting: 0, confirmed: 0, unresolved: 0, rejected: 0 }
     const ids = new Set<string>()
+    const applied = new Set<PresentedFindingReview>()
     let outdated = 0
-    for (const occurrence of finding.occurrences) {
+    const occurrences = finding.occurrences.map((occurrence) => {
       const direct = byOccurrence.get(occurrence.id) ?? []
       const earlier = earlierByPlace.get(placeKey(finding.issueType, occurrence)) ?? []
       for (const review of [...direct, ...earlier]) ids.add(review.id)
       const latest = direct[direct.length - 1]
       const current = latest && !latest.staleSampleIds.includes(occurrence.sampleId)
-      counts[current ? latest.status : 'awaiting']++
+      const reviewStatus = current ? latest.status : 'awaiting'
+      counts[reviewStatus]++
+      if (current) applied.add(latest)
       const previous = earlier[earlier.length - 1]
-      if (!current && previous && previous.status !== 'awaiting') outdated++
-    }
+      const reviewOutdated = !current && !!previous && previous.status !== 'awaiting'
+      if (reviewOutdated) outdated++
+      return { ...occurrence, reviewStatus, reviewOutdated }
+    })
     const used = FINDING_REVIEW_STATUSES.filter(status => counts[status])
-    const interpretation: FindingInterpretation = { evidence: evidenceKind(finding.outcome), status: used.length === 1 ? used[0]! : 'mixed', occurrences: counts, outdated, reviewIds: [...ids].sort((a, b) => order.get(a)! - order.get(b)!) }
-    summary.evidence[interpretation.evidence]++
-    summary.reviews[interpretation.status]++
-    if (outdated) summary.outdated++
-    return { ...finding, interpretation }
+    const interpretation: FindingInterpretation = { evidence: evidenceKind(finding.outcome), status: used.length === 1 ? used[0]! : 'mixed', occurrences: counts, outdated, priorities: REVIEW_LEVELS.filter(level => [...applied].some(review => review.priority === level)), methods: ASSESSMENT_METHODS.filter(method => [...applied].some(review => review.methods.includes(method))), reviewIds: [...ids].sort((a, b) => order.get(a)! - order.get(b)!) }
+    return { ...finding, occurrences, interpretation }
   })
-  return { findings: interpreted, reviews, summary }
+  return { findings: interpreted, reviews }
 }

@@ -1,4 +1,5 @@
-import type { FindingInterpretation, InterpretationSummary, PresentedFindingReview } from './findingReview'
+import type { FindingInterpretation, FindingReviewStatus, PresentedFindingReview } from './findingReview'
+import type { ChecklistItem, ReportCounts } from './reportCounts'
 import type { EvaluationReviewReport } from './evaluationReport'
 import type { manualAssessmentCoverage } from '../utils/manualAssessments'
 import type { processCoverage } from '../utils/processes'
@@ -32,6 +33,8 @@ export interface ReportOccurrence {
   sampleName?: string
   state: string
   selector: string
+  reviewStatus: FindingReviewStatus
+  reviewOutdated: boolean
   observations: ReportObservation[]
 }
 export interface ReportFinding {
@@ -74,7 +77,8 @@ export interface GroupedReport {
   standards: string[]
   tools: string[]
   summary: EvidenceGrouping['summary']
-  interpretation: InterpretationSummary
+  counts: ReportCounts
+  checklist: ChecklistItem[]
   findingReviews: PresentedFindingReview[]
   findings: ReportFinding[]
   elements: ReportGroup[]
@@ -82,5 +86,5 @@ export interface GroupedReport {
   reviews: ReportReview[]
   decisions: DeepReadonly<EvidenceGrouping['decisions']>
   runs: DeepReadonly<EngineRun>[]
-  automatedChecks: { passedObservations: number, inapplicableObservations: number }
+  automatedChecks: { passedObservations: number, inapplicableObservations: number, byCriterion: { sampleId: string, stateId: string, criterionId: string, passed: number, inapplicable: number }[] }
 }

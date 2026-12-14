@@ -24,7 +24,7 @@ defineProps<{ report: GroupedReport }>()
       >
         <dt class="font-medium">
           {{ $t('manual_outcome_' + outcome) }}
-        </dt><dd>{{ report.manual.counts[outcome] }}</dd>
+        </dt><dd>{{ (report.counts.criteria ?? { outcomes: report.manual.counts }).outcomes[outcome] }}</dd>
       </div>
     </dl>
     <p class="mt-3 text-sm">

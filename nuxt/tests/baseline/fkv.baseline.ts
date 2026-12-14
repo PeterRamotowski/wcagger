@@ -69,17 +69,23 @@ describe('fkv.pl capture of 24 October 2026', () => {
 
   it('reproduces the captured JSON and CSV exports apart from review information added later', () => {
     const exported = prepareExportData(immutable(results))
-    const { interpretation: _interpretation, findingReviews, ...report } = exported.report
-    const earlier = { ...exported, report: { ...report, findings: report.findings.map(({ interpretation: _finding, impacts: _impacts, ...finding }) => finding) } }
-    expect(findingReviews).toEqual([])
-    expect(sha256(generateJSONContent(earlier as unknown as ExportData))).toBe(sha256(readCapture('fkv-report.json')))
-    const csv = generateCSVContent(exported).replace(/,""engineImpacts"":\[[^\]]*\],""interpretation"":\{.*?""reviewIds"":\[\]\}/g, '')
+    expect(exported.report.findingReviews).toEqual([])
+    const added = new Set(['checklist', 'findingReviews', 'interpretation', 'impacts', 'reviewStatus', 'reviewOutdated', 'automated', 'byCriterion'])
+    const earlier = JSON.parse(JSON.stringify({ ...exported.report, counts: undefined }), (key, value) => added.has(key) ? undefined : value)
+    expect(sha256(generateJSONContent({ ...exported, report: earlier }))).toBe(sha256(readCapture('fkv-report.json')))
+    const csv = generateCSVContent(exported).replace(/^"(?:count|checklist-item)",.*\n/gm, '').replace(/,""automated"":""[a-z-]+""/g, '')
+      .replace(/,""engineImpacts"":\[[^\]]*\],""interpretation"":\{.*?""reviewIds"":\[\]\}/g, '')
     expect(sha256(csv)).toBe(sha256(readCapture('fkv-report.csv')))
   })
 
   it('separates tool results by type without turning any of them into a conclusion', () => {
-    const { interpretation, findings } = buildGroupedReport(immutable(results))
-    expect(interpretation).toEqual({ evidence: { 'detected-failure': 13, 'undecided-check': 206, 'manual-prompt': 1319 }, reviews: { awaiting: 1538, confirmed: 0, unresolved: 0, rejected: 0, mixed: 0 }, outdated: 0 })
+    const { counts, findings, checklist } = buildGroupedReport(immutable(results))
+    // Grouping turned 587 failure messages into 13 findings; neither number counts confirmed problems.
+    expect(counts.evidence['detected-failure']).toMatchObject({ findings: 13, occurrences: 587 })
+    expect([counts.evidence['undecided-check'].findings, counts.evidence['manual-prompt'].findings]).toEqual([206, 1319])
+    expect([counts.reviews.confirmed.findings, counts.reviews.awaiting.findings]).toEqual([0, 219])
+    expect(counts.criteria).toMatchObject({ pairs: 825, outcomes: expected.manual })
+    expect([checklist.length, checklist.flatMap(item => item.findingIds).length]).toEqual([40, 1319])
     expect(findings.filter(item => item.outcome === 'notice').every(item => item.interpretation.evidence === 'manual-prompt')).toBe(true)
   })
 
@@ -92,10 +98,10 @@ describe('fkv.pl capture of 24 October 2026', () => {
     const review = createFindingReview('review', { status: 'unresolved', rationale: 'User impact or an exception still needs examination', reviewer: 'Baseline check', environment: 'Captured data only', methods: ['browser-check'] }, finding, finding.occurrences.map(item => item.sampleId), report.evaluation!, report.runs)
     const reviewed = { ...results, evidence: { ...results.evidence, evaluation: { ...results.evidence.evaluation!, findingReviews: [review] } } }
     const after = buildGroupedReport(immutable(reviewed))
-    expect(after.findings.find(item => item.id === finding.id)).toEqual({ ...finding, interpretation: { ...finding.interpretation, status: 'unresolved', occurrences: { awaiting: 0, confirmed: 0, unresolved: finding.occurrences.length, rejected: 0 }, reviewIds: ['review'] } })
+    expect(after.findings.find(item => item.id === finding.id)).toEqual({ ...finding, occurrences: finding.occurrences.map(item => ({ ...item, reviewStatus: 'unresolved' })), interpretation: { ...finding.interpretation, status: 'unresolved', methods: ['browser-check'], occurrences: { awaiting: 0, confirmed: 0, unresolved: finding.occurrences.length, rejected: 0 }, reviewIds: ['review'] } })
     expect(finding.outcome).toBe('violation')
     expect(after.manual!.counts).toEqual(report.manual!.counts)
-    expect(after.interpretation.reviews).toMatchObject({ unresolved: 1, awaiting: 1537 })
+    expect([after.counts.reviews.unresolved.findings, after.counts.reviews.awaiting.findings]).toEqual([1, 218])
   })
 })
 

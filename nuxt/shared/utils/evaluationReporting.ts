@@ -1,6 +1,7 @@
 import type { GroupedReport, ReportOccurrence } from '../types/report'
 import type { AssessmentOutcome } from '../types/manualAssessment'
 import type { CriterionReportRow, EvaluationReviewReport, ReportingNotes, UnresolvedWork, WorkflowStageKey, WorkflowStageReport } from '../types/evaluationReport'
+import { automatedState } from './reportCounts'
 import { criteriaForTarget } from './manualAssessments'
 import { normalizeReportingNotes, reportingContext, WORKFLOW_STAGES } from './reportingNotes'
 
@@ -38,15 +39,17 @@ export function buildEvaluationReview(report: GroupedReport, notes: ReportingNot
       }
     }
   }
+  const automatic = new Map(report.automatedChecks.byCriterion.map(item => [JSON.stringify([item.sampleId, item.stateId, item.criterionId]), item]))
   const criteria: CriterionReportRow[] = criteriaForTarget(evaluation.targetStandard).map((criterion) => {
     const samples = evaluation.samples.map((sample) => {
       const assessment = assessmentByPair.get(JSON.stringify([sample.id, criterion.id]))
       const occurrences = sources.get(JSON.stringify([sample.id, sample.state.id, criterion.id])) ?? []
       const automatedOutcomes = [...new Set(occurrences.flatMap(item => item.occurrence.observations.filter(item => item.criteria.includes(criterion.id)).map(item => item.outcome)))]
+      const checks = automatic.get(JSON.stringify([sample.id, sample.state.id, criterion.id]))
       const current = !!assessment && assessment.inTarget && !assessment.stale
       const conflict = current && ['passed', 'not-present'].includes(assessment.outcome) && automatedOutcomes.includes('violation')
       const reconciled = conflict && !!assessment.reconciliation?.trim()
-      return { sampleId: sample.id, stateId: sample.state.id, sampleName: sample.name || sample.url, url: sample.url, state: sample.state.description, outcome: !current ? 'not-tested' as const : conflict && !reconciled ? 'needs-review' as const : assessment.outcome, recordedOutcome: assessment?.outcome, assessmentId: assessment?.id, stale: !!assessment && (!assessment.inTarget || assessment.stale), conflict, reconciled, findingIds: [...new Set(occurrences.map(item => item.findingId))], occurrenceIds: occurrences.map(item => item.occurrence.id), automatedOutcomes }
+      return { sampleId: sample.id, stateId: sample.state.id, sampleName: sample.name || sample.url, url: sample.url, state: sample.state.description, outcome: !current ? 'not-tested' as const : conflict && !reconciled ? 'needs-review' as const : assessment.outcome, recordedOutcome: assessment?.outcome, assessmentId: assessment?.id, stale: !!assessment && (!assessment.inTarget || assessment.stale), conflict, reconciled, findingIds: [...new Set(occurrences.map(item => item.findingId))], occurrenceIds: occurrences.map(item => item.occurrence.id), automatedOutcomes, automated: automatedState(automatedOutcomes, checks?.passed ?? 0, checks?.inapplicable ?? 0) }
     })
     return { ...criterion, outcome: aggregateOutcomes(samples.map(item => item.outcome)), samples }
   })

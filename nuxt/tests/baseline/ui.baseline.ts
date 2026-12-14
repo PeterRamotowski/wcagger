@@ -66,6 +66,20 @@ async function perform(page: Page, action: () => Promise<unknown>) {
 const importFile = async (page: Page, file: string) => perform(page, async () => ((await page.$(panel + ' input[type=file]')) as ElementHandle<HTMLInputElement>).uploadFile(file))
 const button = (page: Page, position: number) => perform(page, () => page.$$eval(panel + ' fieldset button', (items, index) => (items[index] as HTMLButtonElement).click(), position))
 
+// The filter brings the reviewed finding into view wherever the queue has moved it.
+async function findingStatus(page: Page, id: string): Promise<string | null> {
+  const choose = (value: string) => page.evaluate(async (value) => {
+    const select = [...document.querySelectorAll('select')].find(item => [...item.options].some(option => option.value === 'outdated'))!
+    select.value = value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
+  }, value)
+  await choose('unresolved')
+  const text = await page.$eval('[data-finding-id="' + id + '"] [data-finding-status]', item => item.textContent)
+  await choose('')
+  return text
+}
+
 it.each([
   ['1 sample', 1, 0], ['5 samples', 5, 0], ['10 samples', 10, 0], ['15 samples', 15, 0], ['15 samples, 1 rescan', 15, 1], ['15 samples, 4 rescans', 15, 4],
 ] as const)('measures the interface with %s', async (label, count, rescans) => {
@@ -93,6 +107,8 @@ it.each([
   }, value)
   row.filterToViolationsMs = await filter('violation')
   row.clearFilterMs = await filter('')
+  expect(await page.$eval('[data-review-queue]', item => item.textContent)).toContain('Review detected failures')
+  const reviewed = await page.$eval('[data-finding-id]', item => item.getAttribute('data-finding-id')!)
   // Records a review through the interface; it must survive saving, reopening and backup.
   row.reviewMs = await page.evaluate(async () => {
     const painted = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
@@ -114,7 +130,7 @@ it.each([
     await painted()
     return Math.round(performance.now() - start)
   })
-  expect(await page.$eval('[data-finding-status]', item => item.textContent)).toContain('Unresolved concern')
+  expect(await findingStatus(page, reviewed)).toContain('Unresolved concern')
   row.save = await button(page, 0)
   // The application's own backup is the only complete recovery file it offers.
   const downloads = mkdtempSync(join(directory, 'download-'))
@@ -131,7 +147,7 @@ it.each([
   await page.click('input[type=radio][value=evaluation]')
   await page.waitForSelector('[data-saved-id]')
   row.reopen = await perform(page, () => page.$eval('[data-saved-id] button', item => (item as HTMLButtonElement).click()))
-  expect(await page.$eval('[data-finding-status]', item => item.textContent)).toContain('Unresolved concern')
+  expect(await findingStatus(page, reviewed)).toContain('Unresolved concern')
   expect((row.save as { outcome: string }).outcome).not.toContain('error')
   expect((row.reopen as { outcome: string }).outcome).not.toContain('error')
   // The downloaded file must hold exactly what was opened, saved and reopened.

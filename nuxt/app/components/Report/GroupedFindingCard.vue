@@ -83,6 +83,12 @@ const original = (id: string) => JSON.stringify(toRaw(props.evidence).observatio
             >({{ (['confirmed', 'unresolved', 'rejected', 'awaiting'] as const).filter(status => finding.interpretation.occurrences[status]).map(status => $t('finding_status_' + status) + ': ' + finding.interpretation.occurrences[status]).join(' · ') }})</span>
           </p>
           <p
+            v-if="finding.interpretation.priorities.length"
+            class="mt-1 text-sm"
+          >
+            {{ $t('finding_priority') }}: {{ finding.interpretation.priorities.map(level => $t('finding_level_' + level)).join(', ') }}
+          </p>
+          <p
             v-if="finding.interpretation.outdated"
             class="mt-1 text-sm text-amber-900"
             data-finding-outdated
@@ -177,6 +183,12 @@ const original = (id: string) => JSON.stringify(toRaw(props.evidence).observatio
               </p>
               <p class="mt-1 text-sm text-gray-700">
                 {{ $t('group_state') }}: {{ occurrence.state }}
+              </p>
+              <p
+                v-if="report?.evaluation"
+                class="mt-1 text-sm"
+              >
+                {{ $t('finding_review') }}: {{ $t('finding_status_' + (occurrence.reviewOutdated ? 'outdated' : occurrence.reviewStatus)) }}
               </p>
               <p
                 v-for="assessment in manualOutcomes(occurrence)"

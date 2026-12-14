@@ -1,28 +1,35 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { DeepReadonly } from 'vue'
 import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
 import type { FindingGroupingDecision } from '~~/shared/types/scanEvidence'
 import type { FindingReview } from '~~/shared/types/findingReview'
 import type { ReportReview } from '~~/shared/types/report'
 import { groupedReport } from '~~/app/utils/groupedReport'
-import { EVIDENCE_KINDS } from '~~/shared/utils/findingReviews'
+import { EVIDENCE_KINDS, REVIEW_LEVELS } from '~~/shared/utils/findingReviews'
+import { ASSESSMENT_METHODS } from '~~/shared/utils/manualAssessments'
+import { REVIEW_COUNTS } from '~~/shared/utils/reportCounts'
+import { buildChecklist, reviewQueue } from '~~/shared/utils/reviewQueue'
+import PromptChecklist from './PromptChecklist.vue'
 import { filterReportFindings } from '~~/shared/utils/reportPresentation'
 
 const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults>, busy: boolean, error?: string | null }>()
 const emit = defineEmits<{ decision: [value: FindingGroupingDecision], review: [value: FindingReview], pending: [value: boolean] }>()
 const report = computed(() => groupedReport(props.results))
-const view = ref('findings')
+const view = ref(props.results.evidence.evaluation ? 'queue' : 'findings')
 const outcome = ref('')
 const source = ref('')
 const criterion = ref('')
 const issueType = ref('')
 const evidence = ref('')
 const reviewStatus = ref('')
+const sample = ref('')
+const priority = ref('')
+const method = ref('')
 const selected = ref<string[]>([])
 const reviewer = ref('')
 const reason = ref('')
-const findings = computed(() => filterReportFindings(report.value.findings, { outcome: outcome.value, source: source.value, criterion: criterion.value, issueType: issueType.value, evidence: evidence.value, review: reviewStatus.value }))
+const findings = computed(() => filterReportFindings(report.value.findings, { outcome: outcome.value, source: source.value, criterion: criterion.value, issueType: issueType.value, evidence: evidence.value, review: reviewStatus.value, sample: sample.value, priority: priority.value, method: method.value }))
 const issueTypes = computed(() => [...new Set(report.value.findings.map(item => item.issueType))].sort())
 const sources = computed(() => [...new Set(report.value.findings.flatMap(item => item.sources))].sort())
 const criteria = computed(() => [...new Set(report.value.findings.flatMap(item => item.criteria))].sort())
@@ -39,19 +46,32 @@ onBeforeUnmount(() => {
   if (drafts.value.length) emit('pending', false)
 })
 const reviewDefaults = ref({ reviewer: '', environment: '' })
-const recordReview = (value: FindingReview) => {
+const queueStatus = ref<HTMLElement | null>(null)
+const recordReview = async (value: FindingReview) => {
   reviewDefaults.value = { reviewer: value.reviewer, environment: value.environment }
   emit('review', value)
+  await nextTick()
+  // A reviewed finding can leave the queue; keep keyboard users at the next task instead of losing their place.
+  if (document.activeElement === document.body) queueStatus.value?.focus()
 }
 const ready = computed(() => reviewer.value.trim() && reason.value.trim() && !props.busy)
 const pending = computed(() => report.value.reviews.filter(item => !item.resolved))
-const REVIEW_FILTERS = ['confirmed', 'unresolved', 'rejected', 'mixed', 'awaiting', 'outdated'] as const
 const PAGE_SIZE = 25
 const visible = ref(PAGE_SIZE)
 const visibleReviews = ref(PAGE_SIZE)
+const samplePage = computed(() => report.value.pages.find(page => page.id === sample.value))
+const checklist = computed(() => {
+  const items = ['queue', 'findings'].includes(view.value) ? buildChecklist(findings.value, report.value.evaluationReview?.criteria, sample.value) : []
+  return view.value === 'queue' ? items.filter(item => item.openSampleIds.length) : items
+})
+const queue = computed(() => view.value === 'queue' ? reviewQueue(findings.value, sample.value) : [])
+const queueCount = computed(() => queue.value.reduce((sum, group) => sum + group.findings.length, 0))
 const groups = computed(() => {
+  if (view.value === 'queue') {
+    return queue.value.map(group => ({ id: group.task, label: 'queue_task_' + group.task, help: 'queue_task_help_' + group.task, findings: group.findings, occurrenceIds: samplePage.value?.occurrenceIds }))
+  }
   if (view.value === 'findings') {
-    return EVIDENCE_KINDS.map(kind => ({ id: kind, label: 'finding_evidence_' + kind, help: 'finding_evidence_help_' + kind, findings: findings.value.filter(item => item.interpretation.evidence === kind), occurrenceIds: undefined })).filter(group => group.findings.length)
+    return EVIDENCE_KINDS.filter(kind => kind !== 'manual-prompt').map(kind => ({ id: kind, label: 'finding_evidence_' + kind, help: 'finding_evidence_help_' + kind, findings: findings.value.filter(item => item.interpretation.evidence === kind), occurrenceIds: samplePage.value?.occurrenceIds })).filter(group => group.findings.length)
   }
   const positions = new Map(findings.value.map((item, index) => [item.id, index]))
   return (view.value === 'elements' ? report.value.elements : report.value.pages).map(group => ({
@@ -67,7 +87,13 @@ const visibleGroups = computed(() => {
     return shown.length ? [{ ...group, findings: shown }] : []
   })
 })
-watch([view, outcome, source, criterion, issueType, evidence, reviewStatus], () => {
+const sampleOptions = computed(() => report.value.pages.map(page => ({ value: page.id, label: page.label })))
+// A newly opened report may not contain the sample or priority that was selected before.
+watch(() => props.results.evidence.evaluation?.id, () => {
+  sample.value = priority.value = method.value = reviewStatus.value = ''
+  view.value = props.results.evidence.evaluation ? 'queue' : 'findings'
+})
+watch([view, outcome, source, criterion, issueType, evidence, reviewStatus, sample, priority, method], () => {
   visible.value = PAGE_SIZE
 })
 const choose = (id: string, checked: boolean) => {
@@ -86,52 +112,6 @@ watch(() => props.results.evidence.grouping, () => {
 
 <template>
   <div class="space-y-6">
-    <section
-      class="grid gap-4 md:grid-cols-2"
-      data-interpretation-summary
-    >
-      <div class="rounded-lg border border-gray-200 p-4">
-        <h4 class="font-semibold">
-          {{ $t('finding_summary_tools') }}
-        </h4>
-        <p class="mt-1 text-sm text-gray-600">
-          {{ $t('finding_summary_tools_help') }}
-        </p>
-        <dl class="mt-3 space-y-1 text-sm">
-          <div
-            v-for="[label, count] in [...EVIDENCE_KINDS.map(kind => ['finding_evidence_' + kind, report.interpretation.evidence[kind]] as const), ['group_automated_passes', report.automatedChecks.passedObservations] as const, ['group_inapplicable', report.automatedChecks.inapplicableObservations] as const]"
-            :key="label"
-            class="flex justify-between gap-3"
-          >
-            <dt>{{ $t(label) }}</dt><dd class="font-semibold">
-              {{ count }}
-            </dd>
-          </div>
-        </dl>
-      </div>
-      <div
-        v-if="report.evaluation"
-        class="rounded-lg border border-indigo-200 p-4"
-      >
-        <h4 class="font-semibold">
-          {{ $t('finding_summary_reviews') }}
-        </h4>
-        <p class="mt-1 text-sm text-gray-600">
-          {{ $t('finding_summary_reviews_help') }}
-        </p>
-        <dl class="mt-3 space-y-1 text-sm">
-          <div
-            v-for="status in REVIEW_FILTERS"
-            :key="status"
-            class="flex justify-between gap-3"
-          >
-            <dt>{{ $t('finding_status_' + status) }}</dt><dd class="font-semibold">
-              {{ status === 'outdated' ? report.interpretation.outdated : report.interpretation.reviews[status] }}
-            </dd>
-          </div>
-        </dl>
-      </div>
-    </section>
     <fieldset
       :disabled="drafts.length > 0"
       class="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-4"
@@ -142,7 +122,10 @@ watch(() => props.results.evidence.grouping, () => {
       <label class="text-sm font-medium">{{ $t('group_view') }}<select
         v-model="view"
         class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-      ><option value="findings">{{ $t('group_by_problem') }}</option><option value="elements">{{ $t('group_by_element') }}</option><option value="pages">{{ $t('group_by_page') }}</option></select></label>
+      ><option
+        v-if="report.evaluation"
+        value="queue"
+      >{{ $t('queue_title') }}</option><option value="findings">{{ $t('group_by_problem') }}</option><option value="elements">{{ $t('group_by_element') }}</option><option value="pages">{{ $t('group_by_page') }}</option></select></label>
       <label class="text-sm font-medium">{{ $t('group_outcome') }}<select
         v-model="outcome"
         class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
@@ -187,10 +170,39 @@ watch(() => props.results.evidence.grouping, () => {
         v-model="reviewStatus"
         class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
       ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in REVIEW_FILTERS"
+        v-for="value in REVIEW_COUNTS"
         :key="value"
         :value="value"
-      >{{ $t('finding_status_' + value) }}</option></select></label>
+      >{{ $t('count_review_' + value) }}</option></select></label>
+      <label
+        v-if="sampleOptions.length > 1"
+        class="text-sm font-medium"
+      >{{ $t('queue_sample') }}<select
+        v-model="sample"
+        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+      ><option value="">{{ $t('group_all') }}</option><option
+        v-for="option in sampleOptions"
+        :key="option.value"
+        :value="option.value"
+      >{{ option.label }}</option></select></label>
+      <template v-if="report.evaluation">
+        <label class="text-sm font-medium">{{ $t('finding_priority') }}<select
+          v-model="priority"
+          class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+        ><option value="">{{ $t('group_all') }}</option><option
+          v-for="value in [...REVIEW_LEVELS, 'none']"
+          :key="value"
+          :value="value"
+        >{{ $t('finding_level_' + value) }}</option></select></label>
+        <label class="text-sm font-medium">{{ $t('queue_method') }}<select
+          v-model="method"
+          class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+        ><option value="">{{ $t('group_all') }}</option><option
+          v-for="value in ASSESSMENT_METHODS"
+          :key="value"
+          :value="value"
+        >{{ $t('manual_method_' + value) }}</option></select></label>
+      </template>
     </fieldset>
     <p
       v-if="drafts.length"
@@ -198,11 +210,38 @@ watch(() => props.results.evidence.grouping, () => {
     >
       {{ $t('finding_review_draft') }}
     </p>
+    <div
+      v-if="view === 'queue'"
+      ref="queueStatus"
+      tabindex="-1"
+      role="status"
+      class="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-4 text-sm"
+      data-review-queue
+    >
+      <p class="font-semibold">
+        <template v-if="queue[0]">
+          {{ $t('queue_next') }}: {{ $t('queue_task_' + queue[0].task) }} – {{ queue[0].findings[0]!.title }}
+        </template>
+        <template v-else-if="checklist[0]">
+          {{ $t('queue_next') }}: {{ $t('checklist_title') }} – {{ checklist[0].title }}
+        </template>
+        <template v-else>
+          {{ $t('queue_empty') }}
+        </template>
+      </p>
+      <p>{{ $t('queue_open', { findings: queueCount, prompts: checklist.length }) }}</p>
+      <p v-if="report.counts.criteria">
+        {{ $t('queue_untested', { count: report.counts.criteria.outcomes['not-tested'], review: report.counts.criteria.outcomes['needs-review'], pairs: report.counts.criteria.pairs }) }}
+      </p>
+    </div>
     <p
       class="text-sm text-gray-600"
       aria-live="polite"
     >
-      {{ $t('group_showing', { shown: findings.length, total: report.findings.length }) }}. {{ $t('group_exports_all') }}
+      <template v-if="view !== 'queue'">
+        {{ $t('group_showing', { shown: findings.length, total: report.findings.length }) }}.
+      </template>
+      {{ $t('group_exports_all') }}
     </p>
     <details
       v-if="report.findings.length"
@@ -321,7 +360,7 @@ watch(() => props.results.evidence.grouping, () => {
         class="space-y-3"
       >
         <h4 class="break-words font-semibold text-gray-800">
-          {{ view === 'findings' ? $t(group.label) : group.label || $t('group_unresolved_elements') }}
+          {{ group.help ? $t(group.label) : group.label || $t('group_unresolved_elements') }}
         </h4>
         <p
           v-if="group.help"
@@ -355,6 +394,26 @@ watch(() => props.results.evidence.grouping, () => {
     >
       {{ $t('group_show_more', { shown: visible, total: entryCount }) }}
     </button>
+    <PromptChecklist
+      :items="checklist"
+      :report="report"
+    >
+      <template #finding="{ finding }">
+        <ReportGroupedFindingCard
+          :finding="finding"
+          :evidence="results.evidence"
+          :sample-outcomes="report.evaluationReview?.criteria"
+          :selected="selected.includes(finding.id)"
+          :occurrence-ids="samplePage?.occurrenceIds"
+          :report="report"
+          :busy="busy"
+          :review-defaults="reviewDefaults"
+          @select="choose"
+          @review="recordReview"
+          @pending="setDraft"
+        />
+      </template>
+    </PromptChecklist>
     <p
       v-if="!findings.length"
       class="rounded bg-gray-50 p-4 text-sm"
@@ -366,7 +425,7 @@ watch(() => props.results.evidence.grouping, () => {
         {{ $t('group_scan_details') }}
       </summary>
       <p class="mt-2 text-sm">
-        {{ $t('group_automated_passes') }}: {{ report.automatedChecks.passedObservations }} · {{ $t('group_inapplicable') }}: {{ report.automatedChecks.inapplicableObservations }}
+        {{ $t('group_automated_passes') }}: {{ report.automatedChecks.passedObservations }} · {{ $t('group_inapplicable') }}: {{ report.automatedChecks.inapplicableObservations }} · {{ $t('group_identified_elements') }}: {{ report.summary.affectedElements }} · {{ $t('group_unresolved_occurrences') }}: {{ report.summary.unresolvedElementOccurrences }}
       </p>
       <p class="mt-2 text-sm text-gray-600">
         {{ $t('group_not_conformance') }}

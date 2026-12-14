@@ -152,6 +152,7 @@ const details = (item: UnresolvedWork, report: GroupedReport, t: (key: string) =
             >
               {{ $t(sample.reconciled ? 'wf_conflict_explained' : 'wf_conflict_open') }}
             </p>
+            <p>{{ $t('count_criteria_automated') }}: {{ $t('automated_state_' + sample.automated) }}</p>
             <p>{{ $t('wf_automated_outcomes') }}: {{ sample.automatedOutcomes.map(outcome => $t('group_outcome_' + outcome)).join(', ') || '—' }}</p>
             <p>{{ $t('wf_finding_reference') }}: {{ sample.findingIds.join(', ') || '—' }}</p>
             <p>{{ $t('wf_occurrence_reference') }}: {{ sample.occurrenceIds.join(', ') || '—' }}</p>

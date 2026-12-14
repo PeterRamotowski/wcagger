@@ -66,7 +66,7 @@ describe('evaluator conclusions about tool results', () => {
     const report = buildGroupedReport(results)
     expect(button(results).interpretation).toMatchObject({ status: 'awaiting', outdated: 2 })
     expect(report.findingReviews[0]!.staleSampleIds).toHaveLength(2)
-    expect(report.interpretation).toMatchObject({ outdated: 1 })
+    expect(report.counts.reviews.outdated).toMatchObject({ findings: 1, occurrences: 2, samples: 2 })
   })
   it('recognizes earlier reviews after a rescan, when every evidence ID is new', () => {
     const results = sharedFindingReviewFixture()
@@ -125,7 +125,7 @@ describe('finding review interface', () => {
     const results = sharedFindingReviewFixture()
     const wrapper = mount(GroupedAccessibility, { props: { results, busy: false }, global: { components: { ReportGroupedFindingCard: GroupedFindingCard }, mocks: { $t: (key: string) => (en as Record<string, string>)[key] ?? key } } })
     const card = () => wrapper.findAll('article').find(item => item.text().includes('axe:button-name'))!
-    expect(wrapper.get('[data-interpretation-summary]').text()).toContain('What evaluators concluded')
+    expect(wrapper.get('[data-review-queue]').text()).toContain('Next task: Review detected failures')
     expect(card().get('[data-finding-status]').text()).toContain('Awaiting review')
     await openDetails(card(), 'Record a review')
     const form = card().get('[data-finding-review-form]')
