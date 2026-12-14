@@ -47,7 +47,7 @@ export function generateCSVContent(data: ExportData): string {
   }
   const occurrenceOf = new Map<string, { findingId: string, occurrenceId: string, sampleId: string, stateId: string }>()
   for (const finding of data.report.findings) {
-    add(['finding', finding.id, '', '', finding.title, finding.outcome, finding.issueType, finding.criteria.join('; '), '', '', '', '', finding.sources.join('; '), finding.engines.join('; '), '', data.timestamp, JSON.stringify({ occurrences: finding.occurrences.length, affectedSamples: finding.affectedSamples })])
+    add(['finding', finding.id, '', '', finding.title, finding.outcome, finding.issueType, finding.criteria.join('; '), '', '', '', '', finding.sources.join('; '), finding.engines.join('; '), '', data.timestamp, JSON.stringify({ occurrences: finding.occurrences.length, affectedSamples: finding.affectedSamples, engineImpacts: finding.impacts, interpretation: finding.interpretation })])
     for (const occurrence of finding.occurrences) {
       add(['occurrence', finding.id, occurrence.id, '', '', finding.outcome, finding.issueType, '', occurrence.sampleId, occurrence.stateId, occurrence.url, occurrence.selector, '', '', '', data.timestamp, occurrence.state])
       for (const observation of occurrence.observations) occurrenceOf.set(observation.id, { findingId: finding.id, occurrenceId: occurrence.id, sampleId: occurrence.sampleId, stateId: occurrence.stateId })
@@ -60,6 +60,7 @@ export function generateCSVContent(data: ExportData): string {
     add(['observation', member?.findingId ?? '', member?.occurrenceId ?? '', observation.id, observation.title, observation.outcome, '', '', run.sampleId, run.stateId, run.resolvedUrl, formatLocator(observation.element), formatSource(run), run.engine, observation.ruleId, run.completedAt, JSON.stringify(observation.evidence)])
   }
   for (const review of data.report.reviews) add(['review', review.findingIds.join('; '), review.occurrenceIds.join('; '), review.observations.map(item => item.id).join('; '), review.reason, review.resolved ? 'reviewed' : 'pending', '', '', '', '', '', '', '', '', '', data.timestamp, JSON.stringify(review)])
+  for (const review of data.report.findingReviews) add(['finding-review', data.report.findings.filter(finding => finding.interpretation.reviewIds.includes(review.id)).map(finding => finding.id).join('; '), review.occurrences.map(item => item.id).join('; '), review.occurrences.flatMap(item => item.observationIds).join('; '), review.title, review.status, review.issueType, '', [...new Set(review.occurrences.map(item => item.sampleId))].join('; '), [...new Set(review.occurrences.map(item => item.stateId))].join('; '), '', '', review.reviewer, '', '', review.reviewedAt, JSON.stringify(review)])
   for (const decision of data.report.decisions) add(['decision', '', decision.occurrenceIds.join('; '), '', decision.reason, decision.action, '', '', '', '', '', '', '', '', '', decision.timestamp, JSON.stringify(decision)])
   return rows.map(row => row.map((cell) => {
     // Quoting alone does not prevent spreadsheet formula execution.

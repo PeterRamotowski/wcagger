@@ -1,3 +1,4 @@
+import type { FindingInterpretation, InterpretationSummary, PresentedFindingReview } from './findingReview'
 import type { EvaluationReviewReport } from './evaluationReport'
 import type { manualAssessmentCoverage } from '../utils/manualAssessments'
 import type { processCoverage } from '../utils/processes'
@@ -41,6 +42,9 @@ export interface ReportFinding {
   criteria: string[]
   sources: string[]
   engines: string[]
+  // Impact as rated by the engines; evaluator priority belongs to a review.
+  impacts: string[]
+  interpretation: FindingInterpretation
   occurrences: ReportOccurrence[]
   affectedSamples: number
 }
@@ -70,6 +74,8 @@ export interface GroupedReport {
   standards: string[]
   tools: string[]
   summary: EvidenceGrouping['summary']
+  interpretation: InterpretationSummary
+  findingReviews: PresentedFindingReview[]
   findings: ReportFinding[]
   elements: ReportGroup[]
   pages: ReportGroup[]

@@ -10,7 +10,7 @@ export function workflowReviewBasis(stage: WorkflowStageKey, report: GroupedRepo
   const scope = { id: evaluation.id, scope: evaluation.scope, target: evaluation.targetStandard, additionalRequirements: notes.additionalRequirements }
   const exploration = { scope, inventory: evaluation.inventory ?? [], notes: notes.explorationNotes }
   const sampling = { exploration, samples: evaluation.samples, sampling: evaluation.sampling, processes: evaluation.processes ?? [], processNotes: notes.processNotes }
-  const assessment = { sampling, runs: report.runs, assessments: report.manual?.records.map(item => ({ ...item, basis: undefined })), conformanceNotes: notes.conformanceNotes, decisions: report.decisions }
+  const assessment = { sampling, runs: report.runs, assessments: report.manual?.records.map(item => ({ ...item, basis: undefined })), conformanceNotes: notes.conformanceNotes, decisions: report.decisions, findingReviews: report.findingReviews.map(item => ({ id: item.id, staleSampleIds: item.staleSampleIds })) }
   if (stage === 'scope') return reportingContext(scope)
   if (stage === 'exploration') return reportingContext(exploration)
   if (stage === 'sampling') return reportingContext(sampling)

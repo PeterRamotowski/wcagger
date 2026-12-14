@@ -2,10 +2,10 @@
 import { computed } from 'vue'
 import type { DeepReadonly } from 'vue'
 import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
-import { buildGroupedReport } from '~~/shared/utils/reportPresentation'
+import { groupedReport } from '~~/app/utils/groupedReport'
 
 const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults> }>()
-const report = computed(() => props.results.evidence.grouping ? buildGroupedReport(props.results) : undefined)
+const report = computed(() => props.results.evidence.grouping ? groupedReport(props.results) : undefined)
 const cards = computed(() => report.value
   ? [
       ['group_unique_findings', report.value.summary.uniqueFindings],

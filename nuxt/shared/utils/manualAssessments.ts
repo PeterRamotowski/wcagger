@@ -7,7 +7,7 @@ import type { ManualAssessment, AssessmentBasis, AssessmentOutcome, AssessmentMe
 import type { AccessibilityCheckResults } from '../types/accessibility'
 
 export const ASSESSMENT_OUTCOMES: AssessmentOutcome[] = ['not-tested', 'needs-review', 'passed', 'failed', 'not-present']
-export const ASSESSMENT_METHODS: AssessmentMethod[] = ['keyboard', 'assistive-technology', 'interaction', 'content', 'other']
+export const ASSESSMENT_METHODS: AssessmentMethod[] = ['keyboard', 'assistive-technology', 'interaction', 'content', 'browser-check', 'other']
 export const MAX_ASSESSMENTS = 1740
 export function criteriaForTarget(standard: string) {
   const match = /^WCAG(20|21|22)(A{1,3})$/.exec(standard)

@@ -1,6 +1,7 @@
 import type { CandidateInspection } from './candidateInspection'
 import type { ReportingNotes } from './evaluationReport'
 import type { ManualAssessment } from './manualAssessment'
+import type { FindingReview } from './findingReview'
 import type { EvaluationExecution } from './evaluationJob'
 import type { ScanSample } from './scanEvidence'
 import type { AccessibilityCheckResults } from './accessibility'
@@ -35,6 +36,7 @@ export interface SampleScan {
 export interface EvaluationSnapshot extends Evaluation {
   reporting?: ReportingNotes
   manualAssessments?: ManualAssessment[]
+  findingReviews?: FindingReview[]
   scannedSampleIds: string[]
   partiallyScannedSampleIds?: string[]
   execution?: EvaluationExecution

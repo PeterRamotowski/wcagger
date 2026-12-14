@@ -27,10 +27,12 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     ['group_identified_elements', report.summary.affectedElements], ['group_sampled_pages', report.summary.affectedSamples],
   ]
   const findings = report.findings.map(finding => '<section class="finding">'
-    + '<div class="finding-lead"><h3>' + e(finding.title) + '</h3><p class="meta">' + e(finding.issueType) + ' | ' + t('group_outcome_' + finding.outcome) + '</p>'
+    + '<div class="finding-lead"><h3>' + e(finding.title) + '</h3><p class="meta">' + e(finding.issueType) + ' | ' + t('finding_evidence_' + finding.interpretation.evidence) + ' | ' + t('group_outcome_' + finding.outcome) + '</p>'
     + '<p class="meta">' + t('wf_finding_reference') + ': ' + e(finding.id) + '</p>'
     + '<p>' + t('group_occurrences') + ': ' + finding.occurrences.length + ' | ' + t('group_sampled_pages') + ': ' + finding.affectedSamples + ' | ' + t('group_known_engines') + ': ' + finding.engines.length + '</p>'
     + '<p>' + e(finding.sources.join(' | ')) + (finding.criteria.length ? ' | WCAG: ' + e(finding.criteria.join(', ')) : '') + '</p>'
+    + (finding.impacts.length ? '<p>' + t('finding_engine_impact') + ': ' + e(finding.impacts.join(', ')) + '</p>' : '')
+    + (report.evaluation ? '<p><strong>' + t('finding_review') + ': ' + t('finding_status_' + finding.interpretation.status) + '</strong>' + (finding.interpretation.outdated ? ' | ' + t('finding_review_outdated') : '') + '</p>' : '')
     + '</div>' + finding.occurrences.map(occurrence => '<div class="occurrence"><div class="occurrence-lead"><h4>' + e(occurrence.sampleName || occurrence.url) + '</h4><p>' + e(occurrence.url) + '</p><p>' + t('group_state') + ': ' + e(occurrence.state) + '</p>'
       + (occurrence.selector ? '<pre>' + e(occurrence.selector) + '</pre>' : '<p>' + t('group_no_locator') + '</p>')
       + '</div>' + occurrence.observations.map(observation => '<div class="observation"><h5>' + e(observation.source) + ' | ' + e(observation.ruleId) + ' | ' + t('group_outcome_' + observation.outcome) + '</h5>'
@@ -42,6 +44,13 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
   const reviews = report.reviews.map(review => '<div class="observation"><h3>' + t('group_review_' + review.reason.replaceAll('-', '_')) + '</h3><p>' + t(review.resolved ? 'group_reviewed' : 'group_pending') + '</p>'
     + review.observations.map(item => '<p>' + e(item.source) + ' | ' + e(item.ruleId) + ' | ' + t('group_outcome_' + item.outcome) + '</p><pre>' + e(item.selector) + '</pre>').join('') + '</div>').join('')
   const history = report.decisions.map(item => '<div class="observation"><h3>' + e(item.reviewer) + ' | ' + t('group_action_' + item.action) + '</h3><p>' + e(item.timestamp) + '</p><p>' + e(item.reason) + '</p><pre>' + e(item.occurrenceIds.join('\n')) + '</pre></div>').join('')
+  const findingReviews = report.findingReviews.map(review => '<div class="observation"><h3>' + e(review.title) + ' | ' + t('finding_status_' + review.status) + '</h3>'
+    + (review.staleSampleIds.length ? '<p class="note">' + t('finding_review_outdated') + ': ' + e(review.staleSampleIds.map(id => report.evaluation?.samples.find(sample => sample.id === id)?.name || id).join(', ')) + '</p>' : '')
+    + '<p>' + e(review.reviewer) + ' | ' + e(review.reviewedAt) + '</p><p>' + e(review.rationale) + '</p>'
+    + '<p>' + t('finding_review_samples') + ': ' + e([...new Set(review.occurrences.map(item => item.sampleId))].map(id => report.evaluation?.samples.find(sample => sample.id === id)?.name || id).join(', ')) + ' | ' + t('group_occurrences') + ': ' + review.occurrences.length + '</p>'
+    + '<p>' + t('manual_methods') + ': ' + (review.methods.map(method => t('manual_method_' + method)).join(', ') || '—') + (review.browserOnly ? ' | ' + t('finding_browser_only') : '') + '</p>'
+    + '<p>' + t('manual_environment') + ': ' + e(review.environment || '—') + '</p>'
+    + (['priority', 'confidence'] as const).map(key => review[key] ? '<p>' + t('finding_' + key) + ': ' + t('finding_level_' + review[key]) + '</p>' : '').join('') + '</div>').join('')
   const configuration = report.runs.map(run => '<div class="observation"><h3>' + e(run.tool) + ' / ' + e(run.engine) + ' ' + e(run.engineVersion) + ' | ' + e(run.standard) + '</h3><p>' + e(run.startedAt) + ' - ' + e(run.completedAt) + '</p><pre>' + e(JSON.stringify(run.configuration, null, 2)) + '</pre></div>').join('')
   const evaluation = report.evaluation
   const inventory = evaluation
@@ -66,6 +75,7 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + inventory
     + attempts
     + '<h2>' + t('group_findings') + '</h2>' + (findings || '<p>' + t('group_no_findings') + '</p>')
+    + (findingReviews ? '<h2>' + t('finding_review_history') + '</h2><p class="note">' + t('finding_review_help') + '</p>' + findingReviews : '')
     + generateAssessmentsHTML(report, t, e)
     + generateEvaluationReviewHTML(report, t, e, 'indexes')
     + (reviews ? '<h2>' + t('group_review_grouping') + '</h2>' + reviews : '')

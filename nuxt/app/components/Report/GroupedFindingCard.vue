@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, toRaw } from 'vue'
 import type { DeepReadonly } from 'vue'
 import type { CriterionReportRow } from '~~/shared/types/evaluationReport'
-import type { ReportFinding, ReportOccurrence } from '~~/shared/types/report'
+import type { FindingReview } from '~~/shared/types/findingReview'
+import type { GroupedReport, ReportFinding, ReportOccurrence } from '~~/shared/types/report'
 import type { ScanEvidence } from '~~/shared/types/scanEvidence'
+import LazyDetails from '~~/app/components/LazyDetails.vue'
+import FindingReviewForm from './FindingReviewForm.vue'
 import { safeReportLink } from '~~/shared/utils/reportPresentation'
 
-const props = defineProps<{ finding: ReportFinding, evidence: DeepReadonly<ScanEvidence>, selected: boolean, occurrenceIds?: string[], sampleOutcomes?: CriterionReportRow[] }>()
-const emit = defineEmits<{ select: [id: string, checked: boolean] }>()
+const props = defineProps<{ finding: ReportFinding, evidence: DeepReadonly<ScanEvidence>, selected: boolean, occurrenceIds?: string[], sampleOutcomes?: CriterionReportRow[], report?: GroupedReport, busy?: boolean, reviewDefaults?: { reviewer: string, environment: string } }>()
+const emit = defineEmits<{ select: [id: string, checked: boolean], review: [value: FindingReview], pending: [id: string, value: boolean] }>()
+const reviews = computed(() => (props.report?.findingReviews ?? []).filter(review => props.finding.interpretation.reviewIds.includes(review.id)).reverse())
+const sampleNames = (ids: string[]) => [...new Set(ids)].map(id => props.report?.evaluation?.samples.find(sample => sample.id === id)?.name || props.report?.evaluation?.samples.find(sample => sample.id === id)?.url || id).join(', ')
 const occurrences = computed(() => props.finding.occurrences.filter(item => !props.occurrenceIds || props.occurrenceIds.includes(item.id)))
 const sources = computed(() => [...new Set(occurrences.value.flatMap(item => item.observations.map(observation => observation.source)))])
 const engines = computed(() => new Set(occurrences.value.flatMap(item => item.observations.map(observation => observation.engine)).filter(engine => engine !== 'unknown')).size)
@@ -16,7 +21,7 @@ const manualOutcomes = (occurrence: ReportOccurrence) => (props.sampleOutcomes ?
   const sample = item.samples.find(sample => sample.sampleId === occurrence.sampleId && sample.stateId === occurrence.stateId)
   return sample ? [{ criterionId: item.id, ...sample }] : []
 })
-const original = (id: string) => JSON.stringify(props.evidence.observations.find(item => item.id === id)?.evidence, null, 2)
+const original = (id: string) => JSON.stringify(toRaw(props.evidence).observations.find(item => item.id === id)?.evidence, null, 2)
 </script>
 
 <template>
@@ -37,7 +42,7 @@ const original = (id: string) => JSON.stringify(props.evidence.observations.find
       </label>
       <div class="min-w-0 flex-1">
         <div class="mb-2 flex flex-wrap items-center gap-2 text-xs">
-          <span class="rounded bg-white px-2 py-1 font-semibold ring-1 ring-gray-300">{{ $t('group_outcome_' + finding.outcome) }}</span>
+          <span class="rounded bg-white px-2 py-1 font-semibold ring-1 ring-gray-300">{{ $t('finding_tool_result') }}: {{ $t('group_outcome_' + finding.outcome) }}</span>
           <span
             v-for="source in sources"
             :key="source"
@@ -55,15 +60,100 @@ const original = (id: string) => JSON.stringify(props.evidence.observations.find
           {{ $t('group_occurrences') }}: {{ occurrences.length }} · {{ $t('group_sampled_pages') }}: {{ sampleCount }} · {{ $t('group_known_engines') }}: {{ engines }}
         </p>
         <p
+          v-if="finding.impacts.length"
+          class="mt-1 text-sm text-gray-600"
+        >
+          {{ $t('finding_engine_impact') }}: {{ finding.impacts.join(', ') }}
+        </p>
+        <p
           v-if="finding.criteria.length"
           class="mt-1 text-sm text-gray-600"
         >
           WCAG: {{ finding.criteria.join(', ') }}
         </p>
-        <details class="mt-3">
-          <summary class="cursor-pointer font-medium text-blue-800">
-            {{ $t('group_inspect_occurrences') }}
-          </summary>
+        <template v-if="report?.evaluation">
+          <p
+            class="mt-3 text-sm font-semibold"
+            data-finding-status
+          >
+            {{ $t('finding_review') }}: {{ $t('finding_status_' + finding.interpretation.status) }}
+            <span
+              v-if="finding.interpretation.status === 'mixed'"
+              class="font-normal"
+            >({{ (['confirmed', 'unresolved', 'rejected', 'awaiting'] as const).filter(status => finding.interpretation.occurrences[status]).map(status => $t('finding_status_' + status) + ': ' + finding.interpretation.occurrences[status]).join(' · ') }})</span>
+          </p>
+          <p
+            v-if="finding.interpretation.outdated"
+            class="mt-1 text-sm text-amber-900"
+            data-finding-outdated
+          >
+            {{ $t('finding_review_outdated_help', { count: finding.interpretation.outdated }) }}
+          </p>
+          <LazyDetails
+            v-if="reviews.length"
+            class="mt-2"
+          >
+            <template #summary>
+              <span class="text-sm font-medium text-blue-800">{{ $t('finding_review_history') }} ({{ reviews.length }})</span>
+            </template>
+            <section
+              v-for="review in reviews"
+              :key="review.id"
+              class="mt-2 space-y-1 rounded border border-gray-200 bg-white p-3 text-sm [overflow-wrap:anywhere]"
+              :data-finding-review-id="review.id"
+            >
+              <p class="font-semibold">
+                {{ $t('finding_status_' + review.status) }}
+              </p>
+              <p
+                v-if="review.staleSampleIds.length"
+                class="text-amber-900"
+              >
+                {{ $t('finding_review_outdated') }}: {{ sampleNames(review.staleSampleIds) }}
+              </p>
+              <p>{{ review.reviewer }} · {{ review.reviewedAt }}</p>
+              <p class="whitespace-pre-wrap">
+                {{ review.rationale }}
+              </p>
+              <p>{{ $t('finding_review_samples') }}: {{ sampleNames(review.occurrences.map(item => item.sampleId)) }} ({{ $t('group_occurrences') }}: {{ review.occurrences.length }})</p>
+              <p>{{ $t('manual_methods') }}: {{ review.methods.map(method => $t('manual_method_' + method)).join(', ') || '—' }}</p>
+              <p
+                v-if="review.browserOnly"
+                class="text-amber-900"
+              >
+                {{ $t('finding_browser_only') }}
+              </p>
+              <p>{{ $t('manual_environment') }}: {{ review.environment || '—' }}</p>
+              <p v-if="review.priority">
+                {{ $t('finding_priority') }}: {{ $t('finding_level_' + review.priority) }}
+              </p>
+              <p v-if="review.confidence">
+                {{ $t('finding_confidence') }}: {{ $t('finding_level_' + review.confidence) }}
+              </p>
+            </section>
+          </LazyDetails>
+          <LazyDetails
+            class="mt-2"
+            data-review-finding
+          >
+            <template #summary>
+              <span class="text-sm font-medium text-blue-800">{{ $t('finding_review_add') }}</span>
+            </template>
+            <FindingReviewForm
+              :finding="finding"
+              :report="report"
+              :busy="!!busy"
+              :defaults="reviewDefaults ?? { reviewer: '', environment: '' }"
+              @review="emit('review', $event)"
+              @pending="emit('pending', finding.id, $event)"
+            />
+          </LazyDetails>
+        </template>
+        <LazyDetails class="mt-3">
+          <template #summary>
+            <span class="font-medium text-blue-800">{{ $t('group_inspect_occurrences') }}</span>
+          </template>
+
           <div class="mt-3 space-y-4">
             <section
               v-for="occurrence in occurrences"
@@ -106,14 +196,15 @@ const original = (id: string) => JSON.stringify(props.evidence.observations.find
               >
                 {{ $t('group_no_locator') }}
               </p>
-              <details
+              <LazyDetails
                 v-for="observation in occurrence.observations"
                 :key="observation.id"
                 class="mt-3 border-t border-gray-200 pt-2"
               >
-                <summary class="cursor-pointer text-sm font-medium [overflow-wrap:anywhere]">
-                  {{ observation.source }} · {{ observation.ruleId }} · {{ $t('group_outcome_' + observation.outcome) }}
-                </summary>
+                <template #summary>
+                  <span class="text-sm font-medium [overflow-wrap:anywhere]">{{ observation.source }} · {{ observation.ruleId }} · {{ $t('group_outcome_' + observation.outcome) }}</span>
+                </template>
+
                 <div class="mt-2 space-y-2 text-sm">
                   <p>{{ observation.title }}</p>
                   <p v-if="observation.description">
@@ -135,16 +226,17 @@ const original = (id: string) => JSON.stringify(props.evidence.observations.find
                     rel="noopener noreferrer"
                     class="text-blue-800 underline"
                   >{{ $t('help') }}</a>
-                  <details>
-                    <summary class="cursor-pointer">
-                      {{ $t('group_original_evidence') }}
-                    </summary><pre class="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-100 p-2 text-xs">{{ original(observation.id) }}</pre>
-                  </details>
+                  <LazyDetails>
+                    <template #summary>
+                      <span>{{ $t('group_original_evidence') }}</span>
+                    </template>
+                    <pre class="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-100 p-2 text-xs">{{ original(observation.id) }}</pre>
+                  </LazyDetails>
                 </div>
-              </details>
+              </LazyDetails>
             </section>
           </div>
-        </details>
+        </LazyDetails>
       </div>
     </div>
   </article>

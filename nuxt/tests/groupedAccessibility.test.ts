@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import GroupedAccessibility from '../app/components/Report/GroupedAccessibility.vue'
 import GroupedFindingCard from '../app/components/Report/GroupedFindingCard.vue'
+import { groupScanEvidence } from '../server/services/findingGroupingService'
 import { reviewGrouping } from '../server/services/groupingReviewService'
 import type { FindingGroupingDecision } from '../shared/types/scanEvidence'
 import en from '../i18n/locales/en.json'
+import { openDetails } from './fixtures/openDetails'
 import { reportFixture } from './fixtures/groupedReport'
 
 import { buildGroupedReport } from '../shared/utils/reportPresentation'
@@ -29,7 +31,10 @@ describe('grouped report interface', () => {
     const button = wrapper.findAll('article').find(item => item.text().includes('axe:button-name'))!
     expect(button.text()).toContain('Pa11y / Axe')
     expect(button.text()).toContain('Known engines: 1')
+    expect(button.text()).not.toContain('Original tool evidence')
+    await openDetails(button, 'Inspect occurrences and sources')
     expect(button.findAll('section')).toHaveLength(1)
+    await openDetails(button, 'button-name')
     expect(button.text()).toContain('Original tool evidence')
     wrapper.unmount()
   })
@@ -78,7 +83,7 @@ describe('grouped report interface', () => {
     wrapper.unmount()
   })
 
-  it('renders scanned markup as text and never creates executable help links', () => {
+  it('renders scanned markup as text and never creates executable help links', async () => {
     const { wrapper, scan } = render()
     wrapper.unmount()
     for (const item of scan.evidence.observations) {
@@ -86,9 +91,29 @@ describe('grouped report interface', () => {
       if (item.element) item.element.html = '<script>alert(1)</script>'
     }
     const card = mount(GroupedFindingCard, { props: { finding: buildFinding(scan), evidence: scan.evidence, selected: false }, global: { mocks: { $t: (key: string) => key } } })
+    await openDetails(card, 'group_inspect_occurrences')
+    await openDetails(card, 'group_outcome_')
+    expect(card.text()).toContain('<script>alert(1)</script>')
     expect(card.find('script').exists()).toBe(false)
     expect(card.findAll('a').every(link => !link.attributes('href')?.startsWith('javascript:'))).toBe(true)
     card.unmount()
+  })
+})
+describe('large reports', () => {
+  it('shows results in batches and keeps the total visible', async () => {
+    const scan = reportFixture()
+    const { observations, runs } = scan.evidence
+    const template = observations.find(item => item.outcome === 'violation')!
+    scan.evidence.observations = Array.from({ length: 60 }, (_, index) => ({ ...template, id: 'observation-' + index, element: { ...template.element!, identity: { ...template.element!.identity!, elementId: 'element-' + index } } }))
+    scan.evidence.grouping = groupScanEvidence({ runs, observations: scan.evidence.observations })
+    const wrapper = mount(GroupedAccessibility, { props: { results: scan, busy: false }, global: { components: { ReportGroupedFindingCard: GroupedFindingCard }, mocks: { $t: (key: string, params = {}) => key + JSON.stringify(params) } } })
+    expect(wrapper.findAll('article')).toHaveLength(25)
+    expect(wrapper.text()).toContain('"shown":60,"total":60')
+    await wrapper.get('[data-more-findings]').trigger('click')
+    await wrapper.get('[data-more-findings]').trigger('click')
+    expect(wrapper.findAll('article')).toHaveLength(60)
+    expect(wrapper.find('[data-more-findings]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })
 function buildFinding(scan: ReturnType<typeof reportFixture>) {

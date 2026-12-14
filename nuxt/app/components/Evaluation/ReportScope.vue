@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { DeepReadonly } from 'vue'
-import { buildGroupedReport } from '~~/shared/utils/reportPresentation'
+import { groupedReport } from '~~/app/utils/groupedReport'
 import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
 
 const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults> }>()
-const report = computed(() => buildGroupedReport(props.results))
+const report = computed(() => groupedReport(props.results))
 const evaluation = computed(() => props.results.evidence.evaluation!)
 </script>
 

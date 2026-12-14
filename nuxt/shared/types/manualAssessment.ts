@@ -1,5 +1,5 @@
 export type AssessmentOutcome = 'not-tested' | 'needs-review' | 'passed' | 'failed' | 'not-present'
-export type AssessmentMethod = 'keyboard' | 'assistive-technology' | 'interaction' | 'content' | 'other'
+export type AssessmentMethod = 'keyboard' | 'assistive-technology' | 'interaction' | 'content' | 'browser-check' | 'other'
 export interface AssessmentBasis {
   scope: string
   sample: string

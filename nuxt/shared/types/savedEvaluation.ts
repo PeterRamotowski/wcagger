@@ -1,6 +1,7 @@
 import type { ReportingNotes } from './evaluationReport'
 import type { Evaluation, SampleScan } from './evaluation'
 import type { ManualAssessment } from './manualAssessment'
+import type { FindingReview } from './findingReview'
 import type { AccessibilityCheckResults } from './accessibility'
 import type { ScanObservation } from './scanEvidence'
 
@@ -14,6 +15,7 @@ export interface SavedEvaluation {
   reporting?: ReportingNotes
   assessments: ManualAssessment[]
   assessmentHistory: ManualAssessment[]
+  findingReviews?: FindingReview[]
   sampleErrors?: Record<string, string>
   scans: Record<string, SampleScan>
   scanHistory: SampleScan[]

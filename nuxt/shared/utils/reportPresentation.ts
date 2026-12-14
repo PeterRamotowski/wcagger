@@ -1,3 +1,4 @@
+import { interpretFindings } from './findingReviews'
 import { buildEvaluationReview } from './evaluationReporting'
 import { manualAssessmentCoverage } from './manualAssessments'
 import { processCoverage } from './processes'
@@ -65,7 +66,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     }
     return [item.id, presented] as const
   }))
-  const findings: ReportFinding[] = grouping.findings.map((item) => {
+  const grouped: Omit<ReportFinding, 'interpretation'>[] = grouping.findings.map((item) => {
     const members = item.occurrenceIds.map(id => occurrences.get(id)!)
     const items = members.flatMap(member => member.observations)
     const preferred = items.find(observation => runs.get(observation.runId)?.tool === 'axe') ?? items[0]!
@@ -74,11 +75,13 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
       criteria: [...new Set(items.flatMap(observation => criteriaFor(originals.get(observation.id)!)))].sort(),
       sources: [...new Set(items.map(observation => observation.source))].sort(),
       engines: [...new Set(items.map(observation => observation.engine).filter(engine => engine !== 'unknown'))],
+      impacts: [...new Set(items.flatMap(observation => observation.impact || []))].sort(),
       occurrences: members, affectedSamples: new Set(members.map(member => member.sampleId)).size,
     }
   })
   const rank: Record<string, number> = { violation: 0, incomplete: 1, unknown: 2, warning: 3, notice: 4 }
-  findings.sort((a, b) => (rank[a.outcome] ?? 5) - (rank[b.outcome] ?? 5) || a.issueType.localeCompare(b.issueType))
+  grouped.sort((a, b) => (rank[a.outcome] ?? 5) - (rank[b.outcome] ?? 5) || a.issueType.localeCompare(b.issueType))
+  const { findings, reviews: findingReviews, summary: interpretation } = interpretFindings(grouped, evidence.evaluation, [...evidence.runs])
   const occurrenceFinding = new Map(grouping.occurrences.map(item => [item.id, item.findingId]))
   const observationOccurrence = new Map(grouping.occurrences.flatMap(item => item.observationIds.map(id => [id, item.id] as const)))
   const groups = new Map<string, ReportGroup>()
@@ -105,7 +108,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     planning: evidence.evaluation ? { coverage: samplingCoverage(evidence.evaluation, evidence.evaluation.scannedSampleIds), comparison: compareSamplingSets(evidence.evaluation, findings) } : undefined,
     url: results.url, timestamp: results.timestamp,
     standards: [...new Set([...(evidence.evaluation ? [evidence.evaluation.targetStandard] : []), ...evidence.runs.map(run => run.standard)])], tools: evidence.evaluation?.execution?.tools ? [...evidence.evaluation.execution.tools] : [...new Set(evidence.runs.map(run => run.tool))],
-    summary: { ...grouping.summary }, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
+    summary: { ...grouping.summary }, interpretation, findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
     automatedChecks: {
       passedObservations: evidence.observations.filter(item => item.outcome === 'pass').length,
       inapplicableObservations: evidence.observations.filter(item => item.outcome === 'inapplicable').length,
@@ -128,10 +131,12 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
   return report
 }
 
-export interface FindingFilters { outcome?: string, source?: string, criterion?: string, issueType?: string }
+export interface FindingFilters { outcome?: string, source?: string, criterion?: string, issueType?: string, evidence?: string, review?: string }
 export function filterReportFindings(findings: ReportFinding[], filters: FindingFilters): ReportFinding[] {
   return findings.filter(item => (!filters.outcome || item.outcome === filters.outcome)
     && (!filters.issueType || item.issueType === filters.issueType)
+    && (!filters.evidence || item.interpretation.evidence === filters.evidence)
+    && (!filters.review || (filters.review === 'outdated' ? item.interpretation.outdated > 0 : item.interpretation.status === filters.review))
     && (!filters.source || item.sources.includes(filters.source))
     && (!filters.criterion || item.criteria.includes(filters.criterion)))
 }

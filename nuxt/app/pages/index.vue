@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { ManualAssessment } from '~~/shared/types/manualAssessment'
+import type { FindingReview } from '~~/shared/types/findingReview'
 import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
 import { newReportingNotes, normalizeReportingNotes } from '~~/shared/utils/reportingNotes'
 import { scanMatchesSample, validateEvaluation, newEvaluation } from '~~/shared/utils/evaluation'
+import { MAX_FINDING_REVIEWS, normalizeFindingReviews } from '~~/shared/utils/findingReviews'
 import { normalizeAssessments } from '~~/shared/utils/manualAssessments'
-import { buildGroupedReport } from '~~/shared/utils/reportPresentation'
+import { groupedReport } from '~~/app/utils/groupedReport'
 import { MAX_REPORT_HISTORY, MAX_ASSESSMENT_HISTORY } from '~~/shared/utils/savedEvaluation'
 import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 
@@ -19,10 +21,12 @@ const evaluationReport = ref<AccessibilityCheckResults | null>(null)
 const reporting = ref(newReportingNotes())
 const reviewPending = ref(false)
 const manualPending = ref(false)
-const pendingEdits = computed(() => manualPending.value || reviewPending.value)
+const findingReviews = ref<FindingReview[]>([])
+const findingPending = ref(false)
+const pendingEdits = computed(() => manualPending.value || reviewPending.value || findingPending.value)
 const savedDetached = ref(false)
 const workspaceError = ref<string | null>(null)
-const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporting: reporting.value, assessments: assessments.value, assessmentHistory: assessmentHistory.value, sampleErrors: sampleErrors.value, scans: scans.value, scanHistory: scanHistory.value, report: evaluationReport.value, reportHistory: reportHistory.value, tools: selectedTools.value, runners: selectedRunners.value }), (value) => {
+const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporting: reporting.value, assessments: assessments.value, assessmentHistory: assessmentHistory.value, findingReviews: findingReviews.value, sampleErrors: sampleErrors.value, scans: scans.value, scanHistory: scanHistory.value, report: evaluationReport.value, reportHistory: reportHistory.value, tools: selectedTools.value, runners: selectedRunners.value }), (value) => {
   detachBatch()
   evaluation.value = value.evaluation
   sampleErrors.value = value.sampleErrors ?? {}
@@ -31,6 +35,7 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   reporting.value = normalizeReportingNotes(value.reporting)
   assessments.value = value.assessments
   assessmentHistory.value = value.assessmentHistory
+  findingReviews.value = value.findingReviews ?? []
   reportHistory.value = value.reportHistory
   evaluationReport.value = value.report
   selectedTools.value = value.tools
@@ -49,6 +54,8 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   reviewPending.value = false
   assessments.value = []
   assessmentHistory.value = []
+  findingReviews.value = []
+  findingPending.value = false
   reportHistory.value = []
   evaluationReport.value = null
   manualPending.value = false
@@ -56,7 +63,7 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   resetTest()
 })
 const runIdsBySample = computed(() => Object.fromEntries(evaluation.value.samples.map(sample => [sample.id, currentRunIds(sample.id, selectedTools.value, selectedRunners.value)])))
-const assessmentReport = computed(() => evaluationReport.value?.evidence.grouping ? buildGroupedReport(readonly(evaluationReport.value)) : null)
+const assessmentReport = computed(() => evaluationReport.value?.evidence.grouping ? groupedReport(readonly(evaluationReport.value)) : null)
 const publishEvaluationReport = (report: AccessibilityCheckResults) => {
   const old = evaluationReport.value
   const signature = (report: AccessibilityCheckResults) => report.evidence.runs.map(run => run.id).sort().join(',')
@@ -70,8 +77,23 @@ const publishEvaluationReport = (report: AccessibilityCheckResults) => {
   const next = JSON.parse(JSON.stringify(report)) as AccessibilityCheckResults
   if (next.evidence.evaluation) {
     next.evidence.evaluation.manualAssessments = normalizeAssessments(assessments.value)
+    next.evidence.evaluation.findingReviews = normalizeFindingReviews(findingReviews.value)
     next.evidence.evaluation.reporting = normalizeReportingNotes(reporting.value)
   }
+  evaluationReport.value = next
+  setResults(next)
+}
+// Reviews are appended to the history and applied to the open report at once; its evidence is not changed.
+const recordFindingReview = (review: FindingReview) => {
+  const current = toRaw(evaluationReport.value)
+  workspaceError.value = null
+  if (!current?.evidence.evaluation) return
+  if (findingReviews.value.length >= MAX_FINDING_REVIEWS) {
+    workspaceError.value = $t('finding_review_full')
+    return
+  }
+  findingReviews.value = [...findingReviews.value, review]
+  const next = { ...current, evidence: { ...current.evidence, evaluation: { ...current.evidence.evaluation, findingReviews: normalizeFindingReviews(findingReviews.value) } } }
   evaluationReport.value = next
   setResults(next)
 }
@@ -122,7 +144,7 @@ watch(mode, (value) => {
   if (value === 'evaluation' && evaluationReport.value) setResults(evaluationReport.value)
 }, { flush: 'sync' })
 watch(results, (value) => {
-  if (value?.evidence.evaluation?.id === evaluation.value.id && toRaw(value) !== toRaw(evaluationReport.value)) evaluationReport.value = JSON.parse(JSON.stringify(value))
+  if (value?.evidence.evaluation?.id === evaluation.value.id && toRaw(value) !== toRaw(evaluationReport.value)) evaluationReport.value = toRaw(value) as AccessibilityCheckResults
 })
 watch(batchReport, (report) => {
   if (report)
@@ -343,6 +365,8 @@ provide('selectError', selectError)
                 :busy="isGrouping || evaluationBusy"
                 :error="groupingError"
                 @decision="applyGroupingDecision($event, !savedDetached)"
+                @review="recordFindingReview"
+                @pending="findingPending = $event"
               />
               <ReportAccessibility
                 v-else

@@ -7,6 +7,7 @@ import ReviewReport from '../app/components/Evaluation/ReviewReport.vue'
 import FindingCard from '../app/components/Report/GroupedFindingCard.vue'
 import { buildGroupedReport } from '../shared/utils/reportPresentation'
 import { newReportingNotes } from '../shared/utils/reportingNotes'
+import { openDetails } from './fixtures/openDetails'
 import { savedFixture } from './fixtures/savedEvaluation'
 import { completeReviewFixture, sharedFindingReviewFixture } from './fixtures/evaluationReview'
 import en from '../i18n/locales/en.json'
@@ -43,11 +44,12 @@ describe('reporting editor and indexes', () => {
     expect(wrapper.text()).toContain('<img src=x')
     wrapper.unmount()
   })
-  it('keeps distinct occurrence outcomes visible beneath one shared finding', () => {
+  it('keeps distinct occurrence outcomes visible beneath one shared finding', async () => {
     const result = sharedFindingReviewFixture()
     const report = buildGroupedReport(readonly(result))
     const finding = report.findings.find(item => item.issueType === 'axe:button-name')!
     const wrapper = mount(FindingCard, { props: { finding, evidence: readonly(result.evidence), selected: false, sampleOutcomes: report.evaluationReview!.criteria }, global: { mocks: { $t: t } } })
+    await openDetails(wrapper, 'Inspect occurrences and sources')
     const rows = wrapper.findAll('[data-occurrence-manual-outcome]')
     expect(rows).toHaveLength(2)
     expect(rows.map(row => row.text())).toEqual(expect.arrayContaining([expect.stringContaining('Needs review'), expect.stringContaining('Failed')]))
