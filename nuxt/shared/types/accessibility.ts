@@ -80,6 +80,9 @@ export interface AccessibilityCheckResults {
   combined: CombinedResults
 }
 
+// The short report for readers, or every finding, occurrence and original observation.
+export type PDFReportKind = 'working' | 'complete'
+
 // Export data structure for reports
 export interface ExportData {
   schemaVersion: 2

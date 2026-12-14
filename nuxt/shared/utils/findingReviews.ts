@@ -53,6 +53,7 @@ export function normalizeFindingReviews(input: unknown): FindingReview[] {
     const review: FindingReview = {
       schemaVersion: 1, id: text(value.id, 100, true), status: value.status as FindingReviewStatus, rationale: text(value.rationale, 5000, true), reviewer: text(value.reviewer, 200, true),
       reviewedAt: text(value.reviewedAt, 100), environment: text(value.environment, 2000), methods: [...new Set(value.methods)] as AssessmentMethod[],
+      ...(value.impact !== undefined && { impact: text(value.impact, 5000) }),
       ...(priority && { priority }), ...(confidence && { confidence }), issueType: text(value.issueType, 5000), title: text(value.title, 20000), occurrences, basis: { scope: text(value.basis.scope, 250000), samples },
     }
     if (!Number.isFinite(Date.parse(review.reviewedAt)) || reviewIds.has(review.id) || new Set(occurrences.map(item => item.id)).size !== occurrences.length) throw new Error('Invalid or duplicate finding review')
@@ -63,7 +64,7 @@ export function normalizeFindingReviews(input: unknown): FindingReview[] {
   })
 }
 
-type Draft = Pick<FindingReview, 'status' | 'rationale' | 'reviewer' | 'environment' | 'methods' | 'priority' | 'confidence'>
+type Draft = Pick<FindingReview, 'status' | 'rationale' | 'reviewer' | 'environment' | 'methods' | 'impact' | 'priority' | 'confidence'>
 const runIdsFor = (runs: DeepReadonly<EngineRun>[], sampleId: string) => runs.filter(run => run.sampleId === sampleId).map(run => run.id)
 
 // Covers only the chosen samples, and never assesses any criterion.

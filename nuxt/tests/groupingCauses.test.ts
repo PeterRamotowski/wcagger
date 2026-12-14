@@ -296,9 +296,9 @@ describe('grouping exports and interface', () => {
     const form = item.get('[data-finding-review-form]')
     await form.get('select').setValue('fixed')
     await form.findAll('input[type=checkbox]')[0]!.setValue(true)
-    await form.findAll('textarea')[0]!.setValue('The button now has a name')
-    await form.findAll('textarea')[1]!.setValue('Evaluator')
-    await form.findAll('textarea')[2]!.setValue('Firefox')
+    await form.get('[data-review-field=rationale]').setValue('The button now has a name')
+    await form.get('[data-review-field=reviewer]').setValue('Evaluator')
+    await form.get('[data-review-field=environment]').setValue('Firefox')
     await form.findAll('input[type=checkbox]')[2]!.setValue(true)
     await form.get('[data-record-finding-review]').trigger('click')
     const review = wrapper.emitted('review')![0]![0] as FindingReview

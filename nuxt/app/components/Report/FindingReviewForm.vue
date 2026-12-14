@@ -13,7 +13,7 @@ const samples = computed(() => [...new Set(props.finding.occurrences.map(item =>
   const occurrences = props.finding.occurrences.filter(item => item.sampleId === id)
   return { id, label: (occurrences[0]!.sampleName || occurrences[0]!.url) + ' · ' + occurrences[0]!.state, count: occurrences.length }
 }))
-const blank = () => ({ status: '' as FindingReview['status'] | '', rationale: '', ...props.defaults, methods: [] as FindingReview['methods'], priority: '' as ReviewLevel | '', confidence: '' as ReviewLevel | '', sampleIds: samples.value.length === 1 ? [samples.value[0]!.id] : [] as string[] })
+const blank = () => ({ status: '' as FindingReview['status'] | '', rationale: '', impact: '', ...props.defaults, methods: [] as FindingReview['methods'], priority: '' as ReviewLevel | '', confidence: '' as ReviewLevel | '', sampleIds: samples.value.length === 1 ? [samples.value[0]!.id] : [] as string[] })
 const form = ref(blank())
 const baseline = ref(JSON.stringify(form.value))
 const pending = computed(() => JSON.stringify(form.value) !== baseline.value)
@@ -43,8 +43,8 @@ const record = () => {
     return
   }
   try {
-    const { sampleIds, status, priority, confidence, ...draft } = form.value
-    const review = createFindingReview(newRecordId(), { ...draft, status, priority: priority || undefined, confidence: confidence || undefined }, props.finding, sampleIds, props.report.evaluation!, props.report.runs)
+    const { sampleIds, status, priority, confidence, impact, ...draft } = form.value
+    const review = createFindingReview(newRecordId(), { ...draft, status, ...(impact.trim() && { impact }), priority: priority || undefined, confidence: confidence || undefined }, props.finding, sampleIds, props.report.evaluation!, props.report.runs)
     reset()
     emit('review', review)
   } catch { error.value = 'finding_review_invalid' }
@@ -98,13 +98,14 @@ const record = () => {
       </button>
     </fieldset>
     <label
-      v-for="[key, label, max] in [['rationale', 'finding_rationale', 5000], ['reviewer', 'group_reviewer', 200], ['environment', 'manual_environment', 2000]] as const"
+      v-for="[key, label, max] in [['rationale', 'finding_rationale', 5000], ['impact', 'finding_impact', 5000], ['reviewer', 'group_reviewer', 200], ['environment', 'manual_environment', 2000]] as const"
       :key="key"
       class="block text-sm font-medium"
     >{{ $t(label) }}<textarea
       v-model="form[key]"
       :maxlength="max"
       :rows="key === 'rationale' ? 3 : 1"
+      :data-review-field="key"
       class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
     /></label>
     <fieldset class="space-y-2">

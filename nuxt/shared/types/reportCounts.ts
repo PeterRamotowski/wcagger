@@ -1,4 +1,5 @@
 import type { AssessmentOutcome } from './manualAssessment'
+import type { ManualProblemStatus } from './manualProblem'
 import type { EvidenceKind, FindingReviewStatus } from './findingReview'
 
 // One definition of every headline number, used by the interface, JSON, CSV and PDF.
@@ -18,6 +19,8 @@ export interface ReportCounts {
   // A finding reviewed differently in different places counts in each row that applies to it.
   // Awaiting leaves out general prompts, which are organized as a checklist instead.
   reviews: Record<FindingReviewStatus | 'outdated' | 'retest', CountRow>
+  // Problems recorded by an evaluator without a tool finding. One can have different statuses on different samples.
+  manualProblems: Record<ManualProblemStatus, { problems: number, samples: number }>
   criteria?: { pairs: number, criteria: number, samples: number, outcomes: Record<AssessmentOutcome, number>, automated: Record<AutomatedState, number> }
 }
 export interface ChecklistItem {

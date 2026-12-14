@@ -167,12 +167,12 @@ it.each([
   expect(errors).toEqual([])
 })
 
-it.each([1, 5, 15])('measures the PDF export with %i samples', async (count) => {
+it.each([['working', 1], ['working', 15], ['complete', 1], ['complete', 5], ['complete', 15]] as const)('measures the %s PDF with %i samples', async (kind, count) => {
   const report = count === 15 ? results : subset(results, count)
-  const body = JSON.stringify({ results: report, timeZone: 'Europe/Warsaw' })
+  const body = JSON.stringify({ results: report, timeZone: 'Europe/Warsaw', kind })
   const start = performance.now()
   const response = await fetch(new URL('/api/generate-pdf', base), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
   const pdf = Buffer.from(await response.arrayBuffer())
-  output.push({ label: 'PDF, ' + count + ' samples', status: response.status, requestBytes: Buffer.byteLength(body), ms: Math.round(performance.now() - start), bytes: pdf.byteLength, pages: (pdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length })
+  output.push({ label: 'PDF (' + kind + '), ' + count + ' samples', status: response.status, requestBytes: Buffer.byteLength(body), ms: Math.round(performance.now() - start), bytes: pdf.byteLength, pages: (pdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length })
   expect(response.status).toBe(200)
 })

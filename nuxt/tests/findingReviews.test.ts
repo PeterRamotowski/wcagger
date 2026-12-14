@@ -135,7 +135,7 @@ describe('finding review interface', () => {
     await form.get('[data-record-finding-review]').trigger('click')
     expect(form.get('[role=alert]').text()).toContain('at least one sample')
     await form.findAll('input[type=checkbox]')[0]!.setValue(true)
-    const fields = form.findAll('textarea')
+    const fields = ['rationale', 'reviewer', 'environment'].map(key => form.get('[data-review-field=' + key + ']'))
     await fields[0]!.setValue('Confirmed with keyboard')
     await fields[1]!.setValue('Evaluator')
     await form.get('[data-record-finding-review]').trigger('click')

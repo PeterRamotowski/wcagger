@@ -2,12 +2,14 @@
 import type { ManualAssessment } from '~~/shared/types/manualAssessment'
 import type { FindingReview } from '~~/shared/types/findingReview'
 import type { RepairRecommendation } from '~~/shared/types/repair'
-import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
+import type { ManualProblem } from '~~/shared/types/manualProblem'
+import type { AccessibilityCheckResults, PDFReportKind } from '~~/shared/types/accessibility'
 import type { EvaluationSnapshot } from '~~/shared/types/evaluation'
 import { newReportingNotes, normalizeReportingNotes } from '~~/shared/utils/reportingNotes'
 import { scanMatchesSample, validateEvaluation, newEvaluation } from '~~/shared/utils/evaluation'
 import { MAX_FINDING_REVIEWS, normalizeFindingReviews } from '~~/shared/utils/findingReviews'
 import { MAX_REPAIRS, normalizeRepairs } from '~~/shared/utils/repairs'
+import { MAX_MANUAL_PROBLEMS, normalizeManualProblems } from '~~/shared/utils/manualProblems'
 import { normalizeAssessments } from '~~/shared/utils/manualAssessments'
 import { groupedReport } from '~~/app/utils/groupedReport'
 import { MAX_REPORT_HISTORY, MAX_ASSESSMENT_HISTORY } from '~~/shared/utils/savedEvaluation'
@@ -26,11 +28,12 @@ const reviewPending = ref(false)
 const manualPending = ref(false)
 const findingReviews = ref<FindingReview[]>([])
 const repairs = ref<RepairRecommendation[]>([])
+const manualProblems = ref<ManualProblem[]>([])
 const findingPending = ref(false)
 const pendingEdits = computed(() => manualPending.value || reviewPending.value || findingPending.value)
 const savedDetached = ref(false)
 const workspaceError = ref<string | null>(null)
-const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporting: reporting.value, assessments: assessments.value, assessmentHistory: assessmentHistory.value, findingReviews: findingReviews.value, repairs: repairs.value, sampleErrors: sampleErrors.value, scans: scans.value, scanHistory: scanHistory.value, report: evaluationReport.value, reportHistory: reportHistory.value, tools: selectedTools.value, runners: selectedRunners.value }), (value) => {
+const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporting: reporting.value, assessments: assessments.value, assessmentHistory: assessmentHistory.value, findingReviews: findingReviews.value, repairs: repairs.value, manualProblems: manualProblems.value, sampleErrors: sampleErrors.value, scans: scans.value, scanHistory: scanHistory.value, report: evaluationReport.value, reportHistory: reportHistory.value, tools: selectedTools.value, runners: selectedRunners.value }), (value) => {
   detachBatch()
   evaluation.value = value.evaluation
   sampleErrors.value = value.sampleErrors ?? {}
@@ -41,6 +44,7 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   assessmentHistory.value = value.assessmentHistory
   findingReviews.value = value.findingReviews ?? []
   repairs.value = value.repairs ?? []
+  manualProblems.value = value.manualProblems ?? []
   reportHistory.value = value.reportHistory
   evaluationReport.value = value.report
   selectedTools.value = value.tools
@@ -61,6 +65,7 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   assessmentHistory.value = []
   findingReviews.value = []
   repairs.value = []
+  manualProblems.value = []
   findingPending.value = false
   reportHistory.value = []
   evaluationReport.value = null
@@ -85,13 +90,14 @@ const publishEvaluationReport = (report: AccessibilityCheckResults) => {
     next.evidence.evaluation.manualAssessments = normalizeAssessments(assessments.value)
     next.evidence.evaluation.findingReviews = normalizeFindingReviews(findingReviews.value)
     next.evidence.evaluation.repairs = normalizeRepairs(repairs.value)
+    next.evidence.evaluation.manualProblems = normalizeManualProblems(manualProblems.value)
     next.evidence.evaluation.reporting = normalizeReportingNotes(reporting.value)
   }
   evaluationReport.value = next
   setResults(next)
 }
 // Reviews and recommendations are appended to their history and applied to the open report at once; its evidence is not changed.
-const applyToReport = (change: Pick<EvaluationSnapshot, 'findingReviews' | 'repairs'>) => {
+const applyToReport = (change: Pick<EvaluationSnapshot, 'findingReviews' | 'repairs' | 'manualProblems'>) => {
   const current = toRaw(evaluationReport.value)!
   const next = { ...current, evidence: { ...current.evidence, evaluation: { ...current.evidence.evaluation!, ...change } } }
   evaluationReport.value = next
@@ -116,6 +122,16 @@ const recordRepair = (repair: RepairRecommendation) => {
   }
   repairs.value = [...repairs.value, repair]
   applyToReport({ repairs: normalizeRepairs(repairs.value) })
+}
+const recordManualProblem = (problem: ManualProblem) => {
+  workspaceError.value = null
+  if (!evaluationReport.value?.evidence.evaluation) return
+  if (manualProblems.value.length >= MAX_MANUAL_PROBLEMS) {
+    workspaceError.value = $t('problem_full')
+    return
+  }
+  manualProblems.value = [...manualProblems.value, problem]
+  applyToReport({ manualProblems: normalizeManualProblems(manualProblems.value) })
 }
 const historyReady = () => {
   workspaceError.value = null
@@ -154,6 +170,14 @@ const workflowReviewReady = computed(() => {
       && JSON.stringify(Object.values(runIdsBySample.value).flat().sort()) === JSON.stringify(report.evidence.runs.map(run => run.id).sort())
   } catch { return false }
 })
+// The open report is a snapshot. Say so when the evaluation has moved on since it was built.
+const reportOutdated = computed(() => {
+  if (!results.value?.evidence.evaluation || results.value.evidence.evaluation.id !== evaluation.value.id) return false
+  try {
+    return !workflowReviewReady.value || JSON.stringify(normalizeReportingNotes(reporting.value)) !== JSON.stringify(normalizeReportingNotes(results.value.evidence.evaluation.reporting))
+  } catch { return true }
+})
+const inspected = ref<{ findingId: string } | null>(null)
 const buildEvaluationReport = async () => {
   if (!historyReady()) return
   const report = await buildReport(selectedTools.value, selectedRunners.value, evaluationReport.value ? readonly(evaluationReport.value) : null)
@@ -196,11 +220,16 @@ const onFormSubmit = () => {
 const onExportReport = (format: 'json' | 'csv') => {
   exportReport(format, results.value)
 }
-const onPDFGeneration = async () => {
+const pdfBusy = ref(false)
+const onPDFGeneration = async (kind: PDFReportKind) => {
+  if (pdfBusy.value) return
+  pdfBusy.value = true
   try {
-    await handlePDFGeneration(results.value)
+    await handlePDFGeneration(results.value, kind)
   } catch {
     alert($t('pdf_generation_error'))
+  } finally {
+    pdfBusy.value = false
   }
 }
 // Provide error selection method to child components
@@ -358,6 +387,12 @@ provide('selectError', selectError)
         v-if="results && !isLoading"
         class="mt-8"
       >
+        <ReportWorkingReport
+          v-if="results.evidence.evaluation && results.evidence.grouping"
+          :results="results"
+          :outdated="reportOutdated"
+          @inspect="inspected = { findingId: $event }"
+        />
         <EvaluationReportScope
           v-if="results.evidence.evaluation"
           :results="results"
@@ -384,9 +419,11 @@ provide('selectError', selectError)
                 :results="results"
                 :busy="isGrouping || evaluationBusy"
                 :error="groupingError"
+                :inspect="inspected"
                 @decision="applyGroupingDecision($event, !savedDetached)"
                 @review="recordFindingReview"
                 @repair="recordRepair"
+                @problem="recordManualProblem"
                 @pending="findingPending = $event"
               />
               <ReportAccessibility
@@ -399,6 +436,7 @@ provide('selectError', selectError)
           </div>
 
           <ExportReportSection
+            :busy="pdfBusy"
             @export="onExportReport"
             @generate-pdf="onPDFGeneration"
           />

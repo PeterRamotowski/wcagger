@@ -5,6 +5,7 @@ import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
 import type { FindingGroupingDecision } from '~~/shared/types/scanEvidence'
 import type { FindingReview } from '~~/shared/types/findingReview'
 import type { RepairRecommendation } from '~~/shared/types/repair'
+import type { ManualProblem } from '~~/shared/types/manualProblem'
 import { groupedReport } from '~~/app/utils/groupedReport'
 import { EVIDENCE_KINDS, REVIEW_LEVELS } from '~~/shared/utils/findingReviews'
 import { ASSESSMENT_METHODS } from '~~/shared/utils/manualAssessments'
@@ -12,12 +13,13 @@ import { REVIEW_COUNTS } from '~~/shared/utils/reportCounts'
 import { buildChecklist, inSample, reviewQueue } from '~~/shared/utils/reviewQueue'
 import GroupingPanel from './GroupingPanel.vue'
 import PromptChecklist from './PromptChecklist.vue'
+import ManualProblemPanel from './ManualProblemPanel.vue'
 import RepairPanel from './RepairPanel.vue'
 import RetestList from './RetestList.vue'
 import { filterReportFindings } from '~~/shared/utils/reportPresentation'
 
-const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults>, busy: boolean, error?: string | null }>()
-const emit = defineEmits<{ decision: [value: FindingGroupingDecision], review: [value: FindingReview], repair: [value: RepairRecommendation], pending: [value: boolean] }>()
+const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults>, busy: boolean, error?: string | null, inspect?: { findingId: string } | null }>()
+const emit = defineEmits<{ decision: [value: FindingGroupingDecision], review: [value: FindingReview], repair: [value: RepairRecommendation], problem: [value: ManualProblem], pending: [value: boolean] }>()
 const report = computed(() => groupedReport(props.results))
 const view = ref(props.results.evidence.evaluation ? 'queue' : 'findings')
 const outcome = ref('')
@@ -30,7 +32,8 @@ const sample = ref('')
 const priority = ref('')
 const method = ref('')
 const selected = ref<string[]>([])
-const findings = computed(() => filterReportFindings(report.value.findings, { outcome: outcome.value, source: source.value, criterion: criterion.value, issueType: issueType.value, evidence: evidence.value, review: reviewStatus.value, sample: sample.value, priority: priority.value, method: method.value }))
+const only = ref<string | null>(null)
+const findings = computed(() => only.value ? report.value.findings.filter(item => item.id === only.value) : filterReportFindings(report.value.findings, { outcome: outcome.value, source: source.value, criterion: criterion.value, issueType: issueType.value, evidence: evidence.value, review: reviewStatus.value, sample: sample.value, priority: priority.value, method: method.value }))
 const issueTypes = computed(() => [...new Set(report.value.findings.map(item => item.issueType))].sort())
 const sources = computed(() => [...new Set(report.value.findings.flatMap(item => item.sources))].sort())
 const criteria = computed(() => [...new Set(report.value.findings.flatMap(item => item.criteria))].sort())
@@ -46,6 +49,10 @@ onBeforeUnmount(() => {
 })
 const reviewDefaults = ref({ reviewer: '', environment: '' })
 const queueStatus = ref<HTMLElement | null>(null)
+const recordProblem = (value: ManualProblem) => {
+  reviewDefaults.value = { reviewer: value.reviewer, environment: value.environment }
+  emit('problem', value)
+}
 const recordReview = async (value: FindingReview) => {
   reviewDefaults.value = { reviewer: value.reviewer, environment: value.environment }
   emit('review', value)
@@ -60,7 +67,7 @@ const checklist = computed(() => {
   const items = ['queue', 'findings'].includes(view.value) ? buildChecklist(findings.value, report.value.evaluationReview?.criteria, sample.value) : []
   return view.value === 'queue' ? items.filter(item => item.openSampleIds.length) : items
 })
-const retests = computed(() => report.value.retests.filter(item => (view.value !== 'queue' || item.open > 0) && (!sample.value || item.occurrences.some(occurrence => inSample(occurrence, sample.value))) && (!issueType.value || item.issueType === issueType.value)))
+const retests = computed(() => only.value ? [] : report.value.retests.filter(item => (view.value !== 'queue' || item.open > 0) && (!sample.value || item.occurrences.some(occurrence => inSample(occurrence, sample.value))) && (!issueType.value || item.issueType === issueType.value)))
 const queue = computed(() => view.value === 'queue' ? reviewQueue(findings.value, sample.value) : [])
 const queueCount = computed(() => queue.value.reduce((sum, group) => sum + group.findings.length, 0))
 const groups = computed(() => {
@@ -90,13 +97,26 @@ watch(() => props.results.evidence.evaluation?.id, () => {
   sample.value = priority.value = method.value = reviewStatus.value = ''
   view.value = props.results.evidence.evaluation ? 'queue' : 'findings'
 })
+// Opened from the working report: show exactly that finding, whatever was filtered before.
+const onlyHeading = ref<HTMLElement | null>(null)
+watch(() => props.inspect, async (value) => {
+  if (!value || drafts.value.length || !report.value.findings.some(item => item.id === value.findingId)) return
+  view.value = 'findings'
+  outcome.value = source.value = criterion.value = issueType.value = evidence.value = reviewStatus.value = sample.value = priority.value = method.value = ''
+  await nextTick()
+  only.value = value.findingId
+  await nextTick()
+  onlyHeading.value?.focus()
+})
 watch([view, outcome, source, criterion, issueType, evidence, reviewStatus, sample, priority, method], () => {
+  only.value = null
   visible.value = PAGE_SIZE
 })
 const choose = (id: string, checked: boolean) => {
   selected.value = checked ? [...new Set([...selected.value, id])] : selected.value.filter(item => item !== id)
 }
 watch(() => props.results.evidence.grouping, () => {
+  only.value = null
   selected.value = []
 })
 </script>
@@ -237,6 +257,23 @@ watch(() => props.results.evidence.grouping, () => {
       </template>
       {{ $t('group_exports_all') }}
     </p>
+    <div
+      v-if="only"
+      ref="onlyHeading"
+      tabindex="-1"
+      class="flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-4 text-sm"
+      data-only-finding
+    >
+      {{ $t('report_single_finding') }}
+      <button
+        type="button"
+        :disabled="drafts.length > 0"
+        class="rounded border border-gray-400 bg-white px-3 py-2 disabled:opacity-50"
+        @click="only = null"
+      >
+        {{ $t('report_all_findings') }}
+      </button>
+    </div>
     <GroupingPanel
       :report="report"
       :selected="selectedFindings"
@@ -254,6 +291,16 @@ watch(() => props.results.evidence.grouping, () => {
       @repair="emit('repair', $event)"
       @select="selected = $event"
       @pending="setDraft('repair', $event)"
+    />
+    <ManualProblemPanel
+      v-if="report.evaluation"
+      :key="report.evaluation.id"
+      :report="report"
+      :busy="busy"
+      :disabled="drafts.some(id => id !== 'problem')"
+      :defaults="reviewDefaults"
+      @problem="recordProblem"
+      @pending="setDraft('problem', $event)"
     />
     <RetestList
       v-if="report.evaluation && ['queue', 'findings'].includes(view)"

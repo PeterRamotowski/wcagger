@@ -5,7 +5,7 @@ import { validateEvaluation, newEvaluationSample } from '../shared/utils/evaluat
 import { savedFixture, assessmentFixture } from './fixtures/savedEvaluation'
 import { prepareExportData, generateJSONContent, generateCSVContent } from '../app/utils/exportReport'
 import { generateAssessmentsHTML } from '../server/utils/pdf/assessmentTemplate'
-import { escapeReportHTML } from '../server/utils/pdf/groupedReportTemplate'
+import { escapeReportHTML } from '../shared/utils/workingReportHtml'
 import en from '../i18n/locales/en.json'
 
 const t = (key: string) => (en as Record<string, string>)[key] ?? key

@@ -3,6 +3,7 @@ import type { Evaluation, SampleScan } from './evaluation'
 import type { ManualAssessment } from './manualAssessment'
 import type { FindingReview } from './findingReview'
 import type { RepairRecommendation } from './repair'
+import type { ManualProblem } from './manualProblem'
 import type { AccessibilityCheckResults } from './accessibility'
 import type { ScanObservation } from './scanEvidence'
 
@@ -18,6 +19,7 @@ export interface SavedEvaluation {
   assessmentHistory: ManualAssessment[]
   findingReviews?: FindingReview[]
   repairs?: RepairRecommendation[]
+  manualProblems?: ManualProblem[]
   sampleErrors?: Record<string, string>
   scans: Record<string, SampleScan>
   scanHistory: SampleScan[]

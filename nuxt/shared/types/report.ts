@@ -1,5 +1,7 @@
 import type { FindingInterpretation, FindingReviewStatus, PresentedFindingReview } from './findingReview'
 import type { PresentedRepair } from './repair'
+import type { PresentedManualProblem } from './manualProblem'
+import type { WorkingReport } from './workingReport'
 import type { ContrastMeasure } from '../utils/ruleEquivalence'
 import type { ChecklistItem, ReportCounts } from './reportCounts'
 import type { EvaluationReviewReport } from './evaluationReport'
@@ -112,6 +114,9 @@ export interface GroupedReport {
   equivalences: { id: string, issueType: string, reason: string, versions: { readonly [engine: string]: readonly string[] } }[]
   retests: RetestItem[]
   repairs: PresentedRepair[]
+  manualProblems: PresentedManualProblem[]
+  // The short report. It refers to the records in this report and never replaces them.
+  working: WorkingReport
   findingReviews: PresentedFindingReview[]
   findings: ReportFinding[]
   elements: ReportGroup[]

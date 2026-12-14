@@ -9,11 +9,8 @@ import { AUTOMATED_STATES, REVIEW_COUNTS } from '~~/shared/utils/reportCounts'
 import { EVIDENCE_KINDS } from '~~/shared/utils/findingReviews'
 import { ASSESSMENT_OUTCOMES } from '~~/shared/utils/manualAssessments'
 import type { GroupedReport } from '~~/shared/types/report'
+import { escapeReportHTML } from '~~/shared/utils/workingReportHtml'
 import { getTranslatedString } from '~~/server/utils/localeHelper'
-
-export function escapeReportHTML(value: unknown): string {
-  return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' })[character]!)
-}
 
 export function generateGroupedReportHTML(event: H3Event, report: GroupedReport, timeZone = 'UTC'): string {
   const t = (key: string) => escapeReportHTML(getTranslatedString(event, key))
@@ -33,7 +30,7 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
   const list = (title: string, rows: [string, number][]) => '<h3>' + t(title) + '</h3><table><tbody>' + rows.map(([label, count]) => '<tr><th>' + t(label) + '</th><td class="number">' + count + '</td></tr>').join('') + '</tbody></table>'
   const fill = (key: string, values: Record<string, number>) => Object.entries(values).reduce((text, [name, value]) => text.replace('{' + name + '}', String(value)), t(key))
   const counts = '<h2>' + t('count_title') + '</h2>'
-    + (report.evaluation ? table('reviews', REVIEW_COUNTS.map(key => ['count_review_' + key, report.counts.reviews[key]])) : '')
+    + (report.evaluation ? table('reviews', REVIEW_COUNTS.map(key => ['count_review_' + key, report.counts.reviews[key]])) + '<p>' + fill('count_manual_problems', { confirmed: report.counts.manualProblems.confirmed.problems, unresolved: report.counts.manualProblems.unresolved.problems, fixed: report.counts.manualProblems.fixed.problems }) + '</p>' : '')
     + table('tools', EVIDENCE_KINDS.map(key => ['finding_evidence_' + key, report.counts.evidence[key]]))
     + '<p class="meta">' + fill('count_observation_split', report.counts.observations) + '</p>'
     + (pairs ? '<p class="note">' + fill('count_criteria_help', { criteria: pairs.criteria, samples: pairs.samples, pairs: pairs.pairs }) + '</p>' + list('count_criteria_assessed', ASSESSMENT_OUTCOMES.map(key => ['count_outcome_' + key, pairs.outcomes[key]])) + list('count_criteria_automated', AUTOMATED_STATES.map(key => ['automated_state_' + key, pairs.automated[key]])) + '<p class="meta">' + t('automated_state_help') + '</p>' : '')
@@ -63,6 +60,12 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
   const repairs = report.repairs.map(item => '<div class="observation"><h3>' + e(item.title) + '</h3><p>' + e(item.recommendation) + '</p>' + (item.retest ? '<p>' + t('repair_retest') + ': ' + e(item.retest) + '</p>' : '')
     + '<p>' + t('repair_linked') + ': ' + item.findingIds.length + '</p>' + item.findingIds.map(id => report.findings.find(finding => finding.id === id)!).map(finding => '<p>' + e(finding.title) + ' | ' + e(finding.issueType) + ' | ' + t('finding_status_' + finding.interpretation.status) + ' | ' + e(finding.id) + '</p>').join('')
     + '<p>' + t('group_sampled_pages') + ': ' + names(item.sampleIds) + '</p>' + (item.missing ? '<p>' + fill('repair_missing', { count: item.missing }) + '</p>' : '') + '<p class="meta">' + e(item.reviewer) + ' | ' + e(item.recordedAt) + '</p></div>').join('')
+  const problems = report.manualProblems.map(item => '<div class="observation"><h3>' + e(item.title) + '</h3><p>' + e(item.description) + '</p>'
+    + ([['problem_location', item.location], ['finding_impact', item.impact], ['repair_recommendation', item.recommendation], ['repair_retest', item.retest], ['manual_environment', item.environment]] as const).map(([key, value]) => value.trim() ? '<p>' + t(key) + ': ' + e(value) + '</p>' : '').join('')
+    + '<p>WCAG: ' + e(item.criteria.join(', ') || '—') + (item.priority ? ' | ' + t('finding_priority') + ': ' + t('finding_level_' + item.priority) : '') + '</p>'
+    + item.places.map(place => '<p>' + e(report.evaluation?.samples.find(sample => sample.id === place.sampleId)?.name || place.label) + ': ' + t('finding_status_' + place.status) + '</p>').join('')
+    + (item.staleSampleIds.length ? '<p>' + fill('problem_stale', { count: item.staleSampleIds.length }) + '</p>' : '')
+    + '<p>' + t('manual_methods') + ': ' + (item.methods.map(method => t('manual_method_' + method)).join(', ') || '—') + '</p><p class="meta">' + e(item.reviewer) + ' | ' + e(item.recordedAt) + ' | ' + e(item.problemId) + '</p></div>').join('')
   const retests = report.retests.map(item => '<div class="observation"><h3>' + e(item.title) + '</h3><p>' + e(item.issueType) + '</p>'
     + (['retest', 'confirmed', 'unresolved', 'fixed'] as const).map((status) => {
       const places = item.occurrences.filter(place => (place.reviewOutdated ? 'retest' : place.reviewStatus) === status)
@@ -71,7 +74,7 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
   const history = report.decisions.map(item => '<div class="observation"><h3>' + e(item.reviewer) + ' | ' + t('group_action_' + item.action) + '</h3><p>' + e(item.timestamp) + '</p><p>' + cause(item) + e(item.reason) + '</p><pre>' + e(item.occurrenceIds.join('\n')) + '</pre></div>').join('')
   const findingReviews = report.findingReviews.map(review => '<div class="observation"><h3>' + e(review.title) + ' | ' + t('finding_status_' + review.status) + '</h3>'
     + (review.staleSampleIds.length ? '<p class="note">' + t('finding_review_outdated') + ': ' + e(review.staleSampleIds.map(id => report.evaluation?.samples.find(sample => sample.id === id)?.name || id).join(', ')) + '</p>' : '')
-    + '<p>' + e(review.reviewer) + ' | ' + e(review.reviewedAt) + '</p><p>' + e(review.rationale) + '</p>'
+    + '<p>' + e(review.reviewer) + ' | ' + e(review.reviewedAt) + '</p><p>' + e(review.rationale) + '</p>' + (review.impact ? '<p>' + t('finding_impact') + ': ' + e(review.impact) + '</p>' : '')
     + '<p>' + t('finding_review_samples') + ': ' + e([...new Set(review.occurrences.map(item => item.sampleId))].map(id => report.evaluation?.samples.find(sample => sample.id === id)?.name || id).join(', ')) + ' | ' + t('group_occurrences') + ': ' + review.occurrences.length + '</p>'
     + '<p>' + t('manual_methods') + ': ' + (review.methods.map(method => t('manual_method_' + method)).join(', ') || '—') + (review.browserOnly ? ' | ' + t('finding_browser_only') : '') + '</p>'
     + '<p>' + t('manual_environment') + ': ' + e(review.environment || '—') + '</p>'
@@ -87,7 +90,7 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     ? '<h2>' + t('batch_engine_details') + '</h2><p class="note">' + t('batch_status_' + execution.status) + '</p>'
     + execution.tasks.map(task => '<div class="observation"><h3>' + e(evaluation!.samples.find(sample => sample.id === task.sampleId)?.name || evaluation!.samples.find(sample => sample.id === task.sampleId)?.url) + ' | ' + e(task.key) + '</h3>' + task.attempts.map((attempt, index) => '<p>' + t('batch_attempt') + ' ' + (index + 1) + ': ' + t('batch_work_' + attempt.status) + '</p><p>' + e(attempt.completedAt || attempt.startedAt) + '</p>' + (attempt.error ? '<p>' + e(attempt.error) + '</p>' : '')).join('') + '</div>').join('')
     : ''
-  return '<!doctype html><html><head><meta charset="utf-8"><title>' + t('wcag_accessibility_report') + '</title><style>'
+  return '<!doctype html><html lang="' + dateLocale + '"><head><meta charset="utf-8"><title>' + t('wcag_accessibility_report') + '</title><style>'
     + '@page{size:A4}*{box-sizing:border-box}body{font:11px/1.5 Arial,sans-serif;color:#172033;margin:0}h1{font-size:24px;line-height:1.2;margin:0 0 10px}h2{font-size:17px;border-bottom:2px solid #cbd5e1;padding-bottom:5px;margin-top:24px}h3{font-size:13px;margin:12px 0 5px}h4,h5{font-size:11px;margin:8px 0 4px}h1,h2,h3,h4,h5{break-after:avoid}p{margin:5px 0;overflow-wrap:anywhere}.meta{color:#475569;font-size:10px}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #e2e8f0;vertical-align:top}.number{text-align:right}.finding-lead,.occurrence-lead{break-inside:avoid;break-after:avoid}.finding{margin:18px 0;padding-top:5px;border-top:1px solid #94a3b8}.occurrence{margin:10px 0;padding-left:12px;border-left:3px solid #cbd5e1}.observation{margin:10px 0;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;break-inside:avoid}pre{font:9px/1.45 monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;margin:6px 0;padding:6px;background:#edf2f7}.note{padding:10px;background:#f1f5f9;border-radius:6px} .process-step{margin:10px 0;padding:8px 10px;border-left:3px solid #cbd5e1;white-space:pre-wrap} .section{break-before:auto}'
     + '</style></head><body><header><h1>' + t('wcag_accessibility_report') + '</h1><p>' + e(report.url) + '</p><p>' + t('scan_date') + ': ' + e(date) + '</p><p>' + t('wcag_standard') + ': ' + e(report.standards.join(', ')) + ' | ' + t('tools_used') + ': ' + e(report.tools.join(', ')) + '</p></header>'
     + counts
@@ -98,6 +101,7 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + generateProcessesHTML(report, t, e)
     + inventory
     + attempts
+    + (problems ? '<h2>' + t('problem_title') + '</h2><p class="note">' + t('problem_help') + '</p>' + problems : '')
     + (repairs ? '<h2>' + t('repair_title') + '</h2><p class="note">' + t('repair_help') + '</p>' + repairs : '')
     + (checklist ? '<h2>' + t('checklist_title') + '</h2><p class="note">' + t('checklist_help') + '</p>' + checklist : '')
     + '<h2>' + t('group_findings') + '</h2>' + (findings || '<p>' + t('group_no_findings') + '</p>')

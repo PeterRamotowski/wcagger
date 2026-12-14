@@ -3,6 +3,9 @@ import { buildChecklist, inSample } from './reviewQueue'
 import { interpretFindings } from './findingReviews'
 import { buildGroupingCandidates } from './groupingCandidates'
 import { presentRepairs } from './repairs'
+import { presentManualProblems } from './manualProblems'
+import { buildWorkingReport } from './workingReport'
+import type { ManualProblem } from '../types/manualProblem'
 import { contrastMeasure, RULE_EQUIVALENCES } from './ruleEquivalence'
 import type { RepairRecommendation } from '../types/repair'
 import { buildEvaluationReview } from './evaluationReporting'
@@ -123,14 +126,15 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
   const passed = evidence.observations.filter(item => item.outcome === 'pass').length
   const inapplicable = evidence.observations.filter(item => item.outcome === 'inapplicable').length
   const observationCounts = { total: evidence.observations.length, grouped: grouping.summary.actionableObservations, passed, inapplicable }
-  const report: GroupedReport = {
+  const manualProblems = presentManualProblems((evidence.evaluation?.manualProblems ?? []) as ManualProblem[], evidence.evaluation)
+  const report: Omit<GroupedReport, 'working'> = {
     evaluation: evidence.evaluation,
     manual: evidence.evaluation ? manualAssessmentCoverage(evidence.evaluation, id => evidence.runs.filter(run => run.sampleId === id).map(run => run.id), evidence.observations.map(item => item.id)) : undefined,
     processes: evidence.evaluation ? processCoverage(evidence.evaluation, evidence.evaluation.scannedSampleIds, evidence.evaluation.partiallyScannedSampleIds) : undefined,
     planning: evidence.evaluation ? { coverage: samplingCoverage(evidence.evaluation, evidence.evaluation.scannedSampleIds), comparison: compareSamplingSets(evidence.evaluation, findings) } : undefined,
     url: results.url, timestamp: results.timestamp,
     standards: [...new Set([...(evidence.evaluation ? [evidence.evaluation.targetStandard] : []), ...evidence.runs.map(run => run.standard)])], tools: evidence.evaluation?.execution?.tools ? [...evidence.evaluation.execution.tools] : [...new Set(evidence.runs.map(run => run.tool))],
-    summary: { ...grouping.summary }, counts: buildReportCounts(findings, observationCounts), checklist: [], candidates: [], equivalences: RULE_EQUIVALENCES.filter(rule => grouping.occurrences.some(item => item.equivalences?.includes(rule.id))).map(({ id, issueType, reason, versions }) => ({ id, issueType, reason, versions })), retests, repairs: presentRepairs((evidence.evaluation?.repairs ?? []) as RepairRecommendation[], findings), findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
+    summary: { ...grouping.summary }, counts: buildReportCounts(findings, observationCounts), checklist: [], candidates: [], equivalences: RULE_EQUIVALENCES.filter(rule => grouping.occurrences.some(item => item.equivalences?.includes(rule.id))).map(({ id, issueType, reason, versions }) => ({ id, issueType, reason, versions })), retests, repairs: presentRepairs((evidence.evaluation?.repairs ?? []) as RepairRecommendation[], findings), manualProblems, findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
     automatedChecks: {
       passedObservations: passed, inapplicableObservations: inapplicable, byCriterion: [...coverage.values()],
     },
@@ -149,11 +153,11 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     }),
   }
   report.evaluationReview = buildEvaluationReview(report)
-  report.counts = buildReportCounts(findings, observationCounts, report.evaluationReview, retests)
+  report.counts = buildReportCounts(findings, observationCounts, report.evaluationReview, retests, manualProblems)
   report.checklist = buildChecklist(findings, report.evaluationReview?.criteria)
   const latestAction = new Map(grouping.decisions.flatMap(decision => decision.occurrenceIds.map(id => [id, decision.action] as const)))
   report.candidates = buildGroupingCandidates(findings, report.reviews, new Set([...latestAction].filter(([, action]) => action === 'separate').map(([id]) => id)))
-  return report
+  return { ...report, working: buildWorkingReport(report) }
 }
 
 export interface FindingFilters { outcome?: string, source?: string, criterion?: string, issueType?: string, evidence?: string, review?: string, sample?: string, priority?: string, method?: string }

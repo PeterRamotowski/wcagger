@@ -3,6 +3,7 @@ import type { ReportingNotes } from './evaluationReport'
 import type { ManualAssessment } from './manualAssessment'
 import type { FindingReview } from './findingReview'
 import type { RepairRecommendation } from './repair'
+import type { ManualProblem } from './manualProblem'
 import type { EvaluationExecution } from './evaluationJob'
 import type { ScanSample } from './scanEvidence'
 import type { AccessibilityCheckResults } from './accessibility'
@@ -39,6 +40,7 @@ export interface EvaluationSnapshot extends Evaluation {
   manualAssessments?: ManualAssessment[]
   findingReviews?: FindingReview[]
   repairs?: RepairRecommendation[]
+  manualProblems?: ManualProblem[]
   scannedSampleIds: string[]
   partiallyScannedSampleIds?: string[]
   execution?: EvaluationExecution

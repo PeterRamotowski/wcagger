@@ -5,13 +5,13 @@ import { automatedState } from './reportCounts'
 import { criteriaForTarget } from './manualAssessments'
 import { normalizeReportingNotes, reportingContext, WORKFLOW_STAGES } from './reportingNotes'
 
-export function workflowReviewBasis(stage: WorkflowStageKey, report: GroupedReport, notes: ReportingNotes): string {
+export function workflowReviewBasis(stage: WorkflowStageKey, report: Omit<GroupedReport, 'working'>, notes: ReportingNotes): string {
   const evaluation = report.evaluation
   if (!evaluation) throw new Error('An evaluation snapshot is required')
   const scope = { id: evaluation.id, scope: evaluation.scope, target: evaluation.targetStandard, additionalRequirements: notes.additionalRequirements }
   const exploration = { scope, inventory: evaluation.inventory ?? [], notes: notes.explorationNotes }
   const sampling = { exploration, samples: evaluation.samples, sampling: evaluation.sampling, processes: evaluation.processes ?? [], processNotes: notes.processNotes }
-  const assessment = { sampling, runs: report.runs, assessments: report.manual?.records.map(item => ({ ...item, basis: undefined })), conformanceNotes: notes.conformanceNotes, decisions: report.decisions, findingReviews: report.findingReviews.map(item => ({ id: item.id, staleSampleIds: item.staleSampleIds })), ...(report.repairs.length && { repairs: report.repairs.map(item => item.id) }) }
+  const assessment = { sampling, runs: report.runs, assessments: report.manual?.records.map(item => ({ ...item, basis: undefined })), conformanceNotes: notes.conformanceNotes, decisions: report.decisions, findingReviews: report.findingReviews.map(item => ({ id: item.id, staleSampleIds: item.staleSampleIds })), ...(report.repairs.length && { repairs: report.repairs.map(item => item.id) }), ...(report.manualProblems.length && { manualProblems: report.manualProblems.map(item => ({ id: item.id, staleSampleIds: item.staleSampleIds })) }) }
   if (stage === 'scope') return reportingContext(scope)
   if (stage === 'exploration') return reportingContext(exploration)
   if (stage === 'sampling') return reportingContext(sampling)
@@ -24,7 +24,7 @@ function aggregateOutcomes(outcomes: AssessmentOutcome[]): AssessmentOutcome {
   if (outcomes.includes('not-tested')) return 'not-tested'
   return outcomes.includes('passed') ? 'passed' : 'not-present'
 }
-export function buildEvaluationReview(report: GroupedReport, notes: ReportingNotes = normalizeReportingNotes(report.evaluation?.reporting)): EvaluationReviewReport | undefined {
+export function buildEvaluationReview(report: Omit<GroupedReport, 'working'>, notes: ReportingNotes = normalizeReportingNotes(report.evaluation?.reporting)): EvaluationReviewReport | undefined {
   const evaluation = report.evaluation
   if (!evaluation || !report.manual || !report.planning) return undefined
   const assessmentByPair = new Map(report.manual.records.map(item => [JSON.stringify([item.sampleId, item.criterionId]), item]))

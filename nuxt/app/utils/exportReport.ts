@@ -1,5 +1,5 @@
 import type { DeepReadonly } from 'vue'
-import type { AccessibilityCheckResults, ExportData } from '~~/shared/types/accessibility'
+import type { AccessibilityCheckResults, ExportData, PDFReportKind } from '~~/shared/types/accessibility'
 import { buildGroupedReport, formatLocator, formatSource } from '~~/shared/utils/reportPresentation'
 
 export function prepareExportData(results: DeepReadonly<AccessibilityCheckResults>): ExportData {
@@ -15,8 +15,8 @@ export function generateCSVContent(data: ExportData): string {
   const rows: string[][] = [['Record type', 'Finding ID', 'Occurrence ID', 'Observation ID', 'Title', 'Outcome', 'Issue type', 'WCAG criteria', 'Sample ID', 'State ID', 'URL', 'Selector', 'Source', 'Engine', 'Rule', 'Scan timestamp', 'Details']]
   const add = (values: string[]) => rows.push(values)
   add(['metadata', '', '', '', '', '', '', '', '', '', data.url, '', '', '', '', data.timestamp, JSON.stringify({ schemaVersion: data.schemaVersion, summary: data.summary, standards: data.standards, runs: data.report.runs, evaluation: data.report.evaluation })])
-  const { observations, evidence, reviews, criteria } = data.report.counts
-  for (const [name, value] of [['observations', observations], ...Object.entries(evidence).map(([key, row]) => ['tool-results/' + key, row] as const), ...(data.report.evaluation ? Object.entries(reviews).map(([key, row]) => ['evaluator-reviews/' + key, row] as const) : []), ...(criteria ? [['criterion-decisions', { pairs: criteria.pairs, ...criteria.outcomes }], ['criterion-automated-state', { pairs: criteria.pairs, ...criteria.automated }]] as const : [])] as const) add(['count', '', '', '', name, '', '', '', '', '', '', '', '', '', '', data.timestamp, JSON.stringify(value)])
+  const { observations, evidence, reviews, manualProblems, criteria } = data.report.counts
+  for (const [name, value] of [['observations', observations], ...Object.entries(evidence).map(([key, row]) => ['tool-results/' + key, row] as const), ...(data.report.evaluation ? Object.entries(reviews).map(([key, row]) => ['evaluator-reviews/' + key, row] as const) : []), ...(data.report.evaluation ? Object.entries(manualProblems).map(([key, row]) => ['evaluator-problems/' + key, row] as const) : []), ...(criteria ? [['criterion-decisions', { pairs: criteria.pairs, ...criteria.outcomes }], ['criterion-automated-state', { pairs: criteria.pairs, ...criteria.automated }]] as const : [])] as const) add(['count', '', '', '', name, '', '', '', '', '', '', '', '', '', '', data.timestamp, JSON.stringify(value)])
   for (const item of data.report.checklist) add(['checklist-item', item.findingIds.join('; '), item.occurrenceIds.join('; '), '', item.title, data.report.evaluation ? item.openSampleIds.length ? 'open' : 'settled' : '', item.issueType, item.criteria.join('; '), item.sampleIds.join('; '), '', '', '', item.sources.join('; '), '', '', data.timestamp, JSON.stringify({ openSampleIds: item.openSampleIds })])
   for (const sample of data.report.evaluation?.samples ?? []) add(['sample', '', '', '', sample.name, data.report.evaluation!.scannedSampleIds.includes(sample.id) ? 'scanned' : data.report.evaluation!.partiallyScannedSampleIds?.includes(sample.id) ? 'partial' : 'unscanned', '', '', sample.id, sample.state.id, sample.url, '', '', '', '', data.timestamp, JSON.stringify(sample)])
   for (const task of data.report.evaluation?.execution?.tasks ?? []) {
@@ -67,6 +67,13 @@ export function generateCSVContent(data: ExportData): string {
   for (const item of data.report.candidates) add(['grouping-suggestion', item.findingIds.join('; '), item.occurrenceIds.join('; '), '', item.title, item.reason, item.issueType, '', item.sampleIds.join('; '), '', '', item.shared, '', '', '', data.timestamp, ''])
   for (const item of data.report.equivalences) add(['rule-equivalence', '', data.report.findings.flatMap(finding => finding.occurrences.filter(occurrence => occurrence.equivalences?.includes(item.id)).map(occurrence => occurrence.id)).join('; '), '', item.id, '', item.issueType, '', '', '', '', '', '', '', '', data.timestamp, JSON.stringify({ reason: item.reason, versions: item.versions })])
   for (const item of data.report.repairs) add(['repair-recommendation', item.findingIds.join('; '), item.occurrences.map(occurrence => occurrence.id).join('; '), '', item.title, '', [...new Set(item.occurrences.map(occurrence => occurrence.issueType))].join('; '), '', item.sampleIds.join('; '), '', '', '', item.reviewer, '', '', item.recordedAt, JSON.stringify({ recommendation: item.recommendation, retest: item.retest, missing: item.missing, versions: item.versions })])
+  for (const item of data.report.manualProblems) {
+    for (const place of item.places) add(['evaluator-problem', '', '', '', item.title, place.status, '', item.criteria.join('; '), place.sampleId, place.stateId, '', item.location, item.reviewer, '', '', item.recordedAt, JSON.stringify({ problemId: item.problemId, description: item.description, impact: item.impact, recommendation: item.recommendation, retest: item.retest, priority: item.priority, environment: item.environment, methods: item.methods, stale: item.staleSampleIds.includes(place.sampleId), versions: item.versions })])
+  }
+  // The problems of the short report, with its references, so that each can be traced to the records above.
+  for (const [conclusion, items] of [['confirmed', data.report.working.confirmed], ['unresolved', data.report.working.unresolved]] as const) {
+    for (const item of items) add(['report-problem', item.origin === 'finding' ? item.id : '', '', '', item.title, conclusion, item.issueType ?? '', item.criteria.join('; '), [...new Set(item.places.map(place => data.report.working.samples.find(sample => sample.ref === place.sample)?.id ?? place.sample))].join('; '), '', '', '', '', '', '', data.timestamp, JSON.stringify({ reference: item.ref, origin: item.origin, id: item.id, priority: item.priority, places: item.places, impacts: item.impacts, recommendations: item.recommendations })])
+  }
   for (const item of data.report.retests) {
     for (const place of item.occurrences) add(['retest', '', place.id, '', item.title, place.reviewOutdated ? 'retest' : place.reviewStatus, item.issueType, '', place.sampleId, place.stateId, place.url, place.selector, '', '', '', data.timestamp, JSON.stringify({ reviewIds: item.reviewIds })])
   }
@@ -90,8 +97,8 @@ export function downloadFile(content: string | ArrayBuffer, filename: string, mi
   URL.revokeObjectURL(url)
 }
 
-export function generateFilename(format: 'json' | 'csv' | 'pdf', timestamp: string): string {
-  return 'accessibility-report-' + new Date(timestamp).toISOString().slice(0, 10) + '.' + format
+export function generateFilename(format: 'json' | 'csv' | 'pdf', timestamp: string, kind?: PDFReportKind): string {
+  return 'accessibility-' + (kind === 'working' ? 'working-report' : kind === 'complete' ? 'complete-evidence' : 'report') + '-' + new Date(timestamp).toISOString().slice(0, 10) + '.' + format
 }
 
 export function exportAccessibilityReport(format: 'json' | 'csv', results: DeepReadonly<AccessibilityCheckResults>): void {
@@ -99,13 +106,13 @@ export function exportAccessibilityReport(format: 'json' | 'csv', results: DeepR
   downloadFile(format === 'json' ? generateJSONContent(data) : generateCSVContent(data), generateFilename(format, results.timestamp), format === 'json' ? 'application/json' : 'text/csv;charset=utf-8')
 }
 
-export async function generatePDFReport(results: DeepReadonly<AccessibilityCheckResults>): Promise<void> {
+export async function generatePDFReport(results: DeepReadonly<AccessibilityCheckResults>, kind: PDFReportKind): Promise<void> {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   const response = await fetch('/api/generate-pdf', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ results, timeZone }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ results, timeZone, kind }),
   })
   if (!response.ok) throw new Error('PDF generation failed')
   const buffer = await response.arrayBuffer()
   if (!buffer.byteLength) throw new Error('Received empty PDF buffer')
-  downloadFile(buffer, generateFilename('pdf', results.timestamp), 'application/pdf')
+  downloadFile(buffer, generateFilename('pdf', results.timestamp, kind), 'application/pdf')
 }

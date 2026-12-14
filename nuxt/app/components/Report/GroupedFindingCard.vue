@@ -137,6 +137,12 @@ const original = (id: string) => JSON.stringify(toRaw(props.evidence).observatio
               <p class="whitespace-pre-wrap">
                 {{ review.rationale }}
               </p>
+              <p
+                v-if="review.impact"
+                class="whitespace-pre-wrap"
+              >
+                {{ $t('finding_impact') }}: {{ review.impact }}
+              </p>
               <p>{{ $t('finding_review_samples') }}: {{ sampleNames(review.occurrences.map(item => item.sampleId)) }} ({{ $t('group_occurrences') }}: {{ review.occurrences.length }})</p>
               <p>{{ $t('manual_methods') }}: {{ review.methods.map(method => $t('manual_method_' + method)).join(', ') || '—' }}</p>
               <p

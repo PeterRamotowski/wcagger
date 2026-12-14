@@ -1,5 +1,6 @@
 import type { DeepReadonly } from 'vue'
 import { ref, computed, watch } from 'vue'
+import type { AccessibilityCheckResults, PDFReportKind } from '~~/shared/types/accessibility'
 import { useWcagStandards } from '~/composables/useWcagStandards'
 import { exportAccessibilityReport, generatePDFReport } from '~/utils/exportReport'
 
@@ -23,10 +24,10 @@ export const useAccessibilityForm = () => {
     exportAccessibilityReport(format, results)
   }
 
-  const handlePDFGeneration = async (results: DeepReadonly<AccessibilityCheckResults> | null) => {
+  const handlePDFGeneration = async (results: DeepReadonly<AccessibilityCheckResults> | null, kind: PDFReportKind) => {
     if (!results) return
     try {
-      await generatePDFReport(results)
+      await generatePDFReport(results, kind)
     } catch {
       throw new Error('PDF generation failed')
     }

@@ -5,7 +5,7 @@ import { combineEvaluationResults } from '../server/services/evaluationResultsSe
 import { buildGroupedReport } from '../shared/utils/reportPresentation'
 import { prepareExportData, generateJSONContent, generateCSVContent } from '../app/utils/exportReport'
 import { generateProcessesHTML } from '../server/utils/pdf/processTemplate'
-import { escapeReportHTML } from '../server/utils/pdf/groupedReportTemplate'
+import { escapeReportHTML } from '../shared/utils/workingReportHtml'
 import { processEvaluation } from './fixtures/processEvaluation'
 import { reportFixture } from './fixtures/groupedReport'
 import en from '../i18n/locales/en.json'

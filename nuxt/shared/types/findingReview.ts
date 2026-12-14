@@ -19,6 +19,8 @@ export interface FindingReview {
   id: string
   status: FindingReviewStatus
   rationale: string
+  // Who is affected and how, in the evaluator's words.
+  impact?: string
   reviewer: string
   reviewedAt: string
   environment: string

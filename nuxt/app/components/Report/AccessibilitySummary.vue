@@ -108,6 +108,13 @@ const cards = computed(() => [['violations_found', props.results.summary.totalVi
         </tbody>
       </table>
     </div>
+    <p
+      v-if="report.evaluation"
+      class="text-sm"
+      data-count-manual-problems
+    >
+      {{ $t('count_manual_problems', { confirmed: report.counts.manualProblems.confirmed.problems, unresolved: report.counts.manualProblems.unresolved.problems, fixed: report.counts.manualProblems.fixed.problems }) }}
+    </p>
     <section
       v-if="report.counts.criteria"
       data-count-criteria
