@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { EvaluationJob } from '~~/shared/types/evaluationJob'
+import type { EngineAttempt, EvaluationJob } from '~~/shared/types/evaluationJob'
+import { engineLabel } from '~~/shared/utils/apiProblem'
 
 const props = defineProps<{ job: EvaluationJob | null, error: string | null, busy: boolean }>()
 const emit = defineEmits<{ retry: [], refresh: [] }>()
 const complete = computed(() => props.job?.tasks.filter(task => !['queued', 'running'].includes(task.attempts[task.attempts.length - 1]!.status)).length ?? 0)
-const retryable = computed(() => props.job?.tasks.some(task => task.attempts[task.attempts.length - 1]!.status === 'failed' && task.attempts.length < 3))
+// A failure says why it failed; a completed engine says whether it detected anything.
+const workText = (attempt: EngineAttempt): [string, Record<string, number>] => attempt.status === 'failed' && attempt.failure
+  ? ['scan_failure_' + attempt.failure, {}]
+  : attempt.status === 'completed' && attempt.violations !== undefined
+    ? (attempt.violations ? ['batch_work_completed_found', { count: attempt.violations }] : ['batch_work_completed_none', {}])
+    : ['batch_work_' + attempt.status, {}]
+const retryable = computed(() => props.job?.tasks.some(task => task.attempts[task.attempts.length - 1]!.status === 'failed' && task.attempts[task.attempts.length - 1]!.failure !== 'blocked' && task.attempts.length < 3))
 </script>
 
 <template>
@@ -37,15 +44,17 @@ const retryable = computed(() => props.job?.tasks.some(task => task.attempts[tas
             class="rounded border border-gray-200 p-3 text-sm"
           >
             <p class="font-semibold">
-              {{ job.evaluation.samples.find(sample => sample.id === task.sampleId)?.name || job.evaluation.samples.find(sample => sample.id === task.sampleId)?.url }} · {{ task.key === 'axe' ? 'Axe' : task.key === 'pa11y:axe' ? 'Pa11y / Axe' : 'Pa11y / HTMLCS' }}
+              {{ job.evaluation.samples.find(sample => sample.id === task.sampleId)?.name || job.evaluation.samples.find(sample => sample.id === task.sampleId)?.url }} · {{ engineLabel(task.key) }}
             </p>
-            <p>{{ $t('batch_work_' + task.attempts[task.attempts.length - 1]!.status) }}</p>
+            <p data-work-status>
+              {{ $t(...workText(task.attempts[task.attempts.length - 1]!)) }}
+            </p>
             <ol class="mt-2 space-y-2">
               <li
                 v-for="(attempt, index) in task.attempts"
                 :key="attempt.id"
               >
-                {{ $t('batch_attempt') }} {{ index + 1 }}: {{ $t('batch_work_' + attempt.status) }}
+                {{ $t('batch_attempt') }} {{ index + 1 }}: {{ $t(...workText(attempt)) }}
                 <span v-if="attempt.completedAt"> · {{ attempt.completedAt }}</span>
                 <p
                   v-if="attempt.error"

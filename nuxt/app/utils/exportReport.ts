@@ -1,6 +1,8 @@
+import { toRaw } from 'vue'
 import type { DeepReadonly } from 'vue'
 import type { AccessibilityCheckResults, ExportData, PDFReportKind } from '~~/shared/types/accessibility'
 import { buildGroupedReport, formatLocator, formatSource } from '~~/shared/utils/reportPresentation'
+import { apiErrorMessage } from '~~/shared/utils/apiProblem'
 
 export function prepareExportData(results: DeepReadonly<AccessibilityCheckResults>): ExportData {
   const report = buildGroupedReport(results)
@@ -85,7 +87,41 @@ export function generateCSVContent(data: ExportData): string {
   }).join(',')).join('\n')
 }
 
-export function downloadFile(content: string | ArrayBuffer, filename: string, mimeType: string): void {
+export type ExportTask = 'json' | 'csv' | 'pdf'
+type ExportPayload = { task: 'json' | 'csv', results: DeepReadonly<AccessibilityCheckResults> } | { task: 'pdf', body: unknown }
+
+export function serializeExport(task: ExportTask, payload: ExportPayload): Blob {
+  if (payload.task === 'pdf') return new Blob([JSON.stringify(payload.body)], { type: 'application/json' })
+  const data = prepareExportData(payload.results)
+  return task === 'json' ? new Blob([generateJSONContent(data)], { type: 'application/json' }) : new Blob([generateCSVContent(data)], { type: 'text/csv;charset=utf-8' })
+}
+
+// Serializes in a worker; where workers are unavailable or the data cannot be handed over, it runs here instead.
+async function serializeInBackground(task: ExportTask, payload: ExportPayload): Promise<Blob> {
+  if (typeof Worker === 'undefined') return serializeExport(task, payload)
+  const raw = payload.task === 'pdf' ? { task: 'pdf', body: rawCopy(payload.body) } : { task: payload.task, results: toRaw(payload.results) }
+  const worker = new Worker(new URL('./exportWorker.ts', import.meta.url), { type: 'module' })
+  try {
+    return await new Promise<Blob>((resolve, reject) => {
+      worker.onmessage = (event: MessageEvent<{ blob?: Blob, error?: string }>) => event.data.blob ? resolve(event.data.blob) : reject(new Error(event.data.error || 'Export failed'))
+      worker.onerror = (event) => {
+        event.preventDefault()
+        reject(new Error('Export worker failed: ' + (event.message || 'unknown error')))
+      }
+      try {
+        worker.postMessage({ task, payload: raw })
+      } catch {
+        resolve(serializeExport(task, payload))
+      }
+    })
+  } finally {
+    worker.terminate()
+  }
+}
+// Reactive proxies cannot be sent to a worker; their plain objects can.
+const rawCopy = (value: unknown): unknown => value && typeof value === 'object' ? Object.fromEntries(Object.entries(toRaw(value)).map(([key, item]) => [key, item && typeof item === 'object' ? toRaw(item) : item])) : value
+
+export function downloadFile(content: string | ArrayBuffer | Blob, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -102,18 +138,47 @@ export function generateFilename(format: 'json' | 'csv' | 'pdf', timestamp: stri
   return 'accessibility-' + (kind === 'working' ? 'working-report' : kind === 'complete' ? 'complete-evidence' : 'report') + '-' + new Date(timestamp).toISOString().slice(0, 10) + '.' + format
 }
 
-export function exportAccessibilityReport(format: 'json' | 'csv', results: DeepReadonly<AccessibilityCheckResults>): void {
-  const data = prepareExportData(results)
-  downloadFile(format === 'json' ? generateJSONContent(data) : generateCSVContent(data), generateFilename(format, results.timestamp), format === 'json' ? 'application/json' : 'text/csv;charset=utf-8')
+export async function exportAccessibilityReport(format: 'json' | 'csv', results: DeepReadonly<AccessibilityCheckResults>): Promise<string> {
+  const filename = generateFilename(format, results.timestamp)
+  const blob = await serializeInBackground(format, { task: format, results })
+  if (!blob.size) throw new Error('The export was empty')
+  downloadFile(blob, filename, blob.type)
+  return filename
 }
 
-export async function generatePDFReport(results: DeepReadonly<AccessibilityCheckResults>, kind: PDFReportKind): Promise<void> {
+const PDF_FAILED = 'The PDF could not be generated. Your evaluation is unchanged; try again or download the JSON export.'
+
+// Only a complete PDF is offered as a download: an error page, an empty body or a cut-off file is reported instead.
+export async function generatePDFReport(results: DeepReadonly<AccessibilityCheckResults>, kind: PDFReportKind): Promise<string> {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  const response = await fetch('/api/generate-pdf', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ results, timeZone, kind }),
-  })
-  if (!response.ok) throw new Error('PDF generation failed')
-  const buffer = await response.arrayBuffer()
-  if (!buffer.byteLength) throw new Error('Received empty PDF buffer')
-  downloadFile(buffer, generateFilename('pdf', results.timestamp, kind), 'application/pdf')
+  // Captured now, so edits made while the PDF is generated never change what this file is labelled as.
+  const body = await serializeInBackground('pdf', { task: 'pdf', body: { results, timeZone, kind } })
+  const filename = generateFilename('pdf', results.timestamp, kind)
+  let response: Response
+  try {
+    response = await fetch('/api/generate-pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+  } catch {
+    throw new Error('The server could not be reached, so no PDF was created. Your evaluation is unchanged.')
+  }
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null)
+    throw new Error(apiErrorMessage(problem, PDF_FAILED))
+  }
+  let buffer: ArrayBuffer
+  try {
+    buffer = await response.arrayBuffer()
+  } catch {
+    throw new Error('The PDF download was interrupted. Your evaluation is unchanged; try again.')
+  }
+  if (!isCompletePDF(buffer, response.headers.get('content-type'), response.headers.get('content-length'))) throw new Error('The PDF received was incomplete. Your evaluation is unchanged; try again.')
+  downloadFile(buffer, filename, 'application/pdf')
+  return filename
+}
+
+export function isCompletePDF(buffer: ArrayBuffer, contentType: string | null, contentLength: string | null): boolean {
+  const bytes = new Uint8Array(buffer)
+  const text = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to))
+  return !!contentType?.startsWith('application/pdf') && bytes.length >= 64
+    && (contentLength === null || Number(contentLength) === bytes.length)
+    && text(0, 5) === '%PDF-' && text(Math.max(0, bytes.length - 1024), bytes.length).includes('%%EOF')
 }

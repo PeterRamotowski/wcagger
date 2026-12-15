@@ -12,6 +12,7 @@ import { validateScanEvidence } from './scanValidation'
 import { buildGroupedReport } from './reportPresentation'
 import { packEvaluation, unpackEvaluation } from './packedEvaluation'
 import { SavedEvaluationError } from './savedEvaluationError'
+import { SCAN_FAILURE_CODE } from './apiProblem'
 
 // Both limits apply to the packed form, which is exactly what a backup file contains. Backups may be
 // larger, so work that has outgrown browser storage can still be recovered and continued.
@@ -58,7 +59,7 @@ export function validateSavedEvaluation(input: unknown): SavedEvaluation {
         for (const task of list(execution.tasks, 60)) {
           if (!record(task) || !definition.samples.some(sample => sample.id === task.sampleId) || !['axe', 'pa11y:axe', 'pa11y:htmlcs'].includes(String(task.key))) throw new Error('Invalid saved engine task')
           for (const attempt of list(task.attempts, 3)) {
-            if (!record(attempt) || typeof attempt.id !== 'string' || !['queued', 'running', 'completed', 'failed', 'skipped'].includes(String(attempt.status)) || (attempt.error !== undefined && typeof attempt.error !== 'string') || ['startedAt', 'completedAt'].some(key => attempt[key] !== undefined && !Number.isFinite(Date.parse(String(attempt[key]))))) throw new Error('Invalid saved engine attempt')
+            if (!record(attempt) || typeof attempt.id !== 'string' || !['queued', 'running', 'completed', 'failed', 'skipped'].includes(String(attempt.status)) || (attempt.error !== undefined && typeof attempt.error !== 'string') || (attempt.failure !== undefined && !(String(attempt.failure) in SCAN_FAILURE_CODE)) || (attempt.violations !== undefined && !(Number.isInteger(attempt.violations) && Number(attempt.violations) >= 0)) || ['startedAt', 'completedAt'].some(key => attempt[key] !== undefined && !Number.isFinite(Date.parse(String(attempt[key]))))) throw new Error('Invalid saved engine attempt')
           }
         }
       }

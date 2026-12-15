@@ -6,6 +6,7 @@ import type { Evaluation, EvaluationSample, SampleScan } from '~~/shared/types/e
 import { MAX_SCAN_HISTORY } from '~~/shared/utils/savedEvaluation'
 import { emptyEvaluationReport } from '~~/shared/utils/manualAssessments'
 import { newEvaluation, scanMatchesSample, validateEvaluation } from '~~/shared/utils/evaluation'
+import { apiErrorMessage, apiProblem, engineFailureText } from '~~/shared/utils/apiProblem'
 
 // The page replaces this marker with a translated explanation.
 export const HISTORY_FULL = 'history-full'
@@ -85,7 +86,7 @@ export function useEvaluation() {
     } catch (cause) {
       if (disposed || batchJob.value?.id !== id || version !== refreshVersion)
         return
-      batchError.value = cause instanceof Error ? cause.message : 'Could not refresh the batch scan'
+      batchError.value = apiErrorMessage(cause, 'Could not refresh the batch scan')
       if (cause && typeof cause === 'object' && 'statusCode' in cause && [404, 410].includes(Number(cause.statusCode))) {
         batchJob.value = null
         try {
@@ -114,7 +115,7 @@ export function useEvaluation() {
       } catch { /* Storage may be disabled. */ }
       await refreshBatch()
     } catch (cause) {
-      batchError.value = cause instanceof Error ? cause.message : 'Could not start the batch scan'
+      batchError.value = cause instanceof Error && cause.message === HISTORY_FULL ? HISTORY_FULL : apiErrorMessage(cause, 'Could not start the batch scan')
     } finally {
       startingBatch.value = false
     }
@@ -128,7 +129,7 @@ export function useEvaluation() {
       batchJob.value = await $fetch<EvaluationJob>('/api/evaluation-jobs/' + batchJob.value.id + '/retry', { method: 'POST' })
       await refreshBatch()
     } catch (cause) {
-      batchError.value = cause instanceof Error ? cause.message : 'Could not retry failed scans'
+      batchError.value = apiErrorMessage(cause, 'Could not retry failed scans')
     } finally {
       startingBatch.value = false
     }
@@ -191,11 +192,14 @@ export function useEvaluation() {
       const response = await $fetch<ApiResponse>('/api/check-accessibility', { method: 'POST', body: { url: captured.sample.url, tools: captured.tools, standard: captured.standard, runners: captured.runners } })
       if (!response.success || !response.data)
         throw new Error(response.error || 'Sample scan failed')
-      scans.value[id] = { ...captured, results: response.data }
+      // Evidence from engines that worked is kept; the sample stays marked as partially scanned.
+      scans.value[id] = { ...captured, ...(response.partial && { status: 'partial' as const }), results: response.data }
+      if (response.failures?.length) sampleErrors.value[id] = engineFailureText(response.failures)
     } catch (cause) {
       // A failed replacement must not silently reuse an older successful scan.
       if (replacing) scans.value = Object.fromEntries(Object.entries(scans.value).filter(([key]) => key !== id))
-      sampleErrors.value[id] = cause instanceof Error ? cause.message : 'Sample scan failed'
+      const failures = apiProblem(cause)?.failures
+      sampleErrors.value[id] = cause instanceof Error && cause.message === HISTORY_FULL ? HISTORY_FULL : failures?.length ? engineFailureText(failures) : apiErrorMessage(cause, 'Sample scan failed')
     } finally {
       busySampleId.value = null
     }
@@ -207,7 +211,7 @@ export function useEvaluation() {
     try {
       evaluation.value = await $fetch<Evaluation>('/api/evaluation-sampling', { method: 'POST', body: validateEvaluation(evaluation.value) })
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Could not select random samples'
+      error.value = apiErrorMessage(cause, 'Could not select random samples')
     } finally { isSelecting.value = false }
   }
   const buildReport = async (tools: string[], runners: string[], previous?: DeepReadonly<AccessibilityCheckResults> | null): Promise<AccessibilityCheckResults | null> => {
@@ -234,7 +238,7 @@ export function useEvaluation() {
       if (sameEvidence && previous?.evidence.evaluation?.execution && response.data.evidence.evaluation && JSON.stringify(previous.evidence.evaluation.samples.map(sample => sample.id).sort()) === JSON.stringify(snapshot.samples.map(sample => sample.id).sort())) response.data.evidence.evaluation.execution = JSON.parse(JSON.stringify(previous.evidence.evaluation.execution))
       return response.data
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Could not build evaluation report'
+      error.value = apiErrorMessage(cause, 'Could not build evaluation report')
       return null
     } finally {
       isBuilding.value = false

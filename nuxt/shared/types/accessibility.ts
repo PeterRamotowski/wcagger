@@ -100,4 +100,7 @@ export interface ApiResponse {
   data?: AccessibilityCheckResults
   error?: string
   details?: string
+  // Set when some engines failed and the evidence covers only the others.
+  partial?: boolean
+  failures?: import('../utils/apiProblem').EngineFailure[]
 }

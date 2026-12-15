@@ -2,6 +2,7 @@ import ipaddr from 'ipaddr.js'
 import { lookup } from 'node:dns/promises'
 import http from 'node:http'
 import net, { isIP } from 'node:net'
+import { ScanFailure } from '~~/server/utils/apiError'
 // Browser traffic goes through this proxy. Connections use the checked IP,
 // rather than performing a second DNS lookup in Chromium (DNS rebinding).
 export function isPublicAddress(address: string): boolean {
@@ -14,20 +15,25 @@ export function isPublicAddress(address: string): boolean {
 export async function resolvePublicHost(hostname: string): Promise<string> {
   const host = hostname.replace(/^\[|\]$/g, '')
   let timer: ReturnType<typeof setTimeout> | undefined
-  const addresses = isIP(host)
-    ? [{ address: host }]
-    : await Promise.race([
-        lookup(host, { all: true, verbatim: true }),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('DNS lookup timed out')), 5000) }),
-      ]).finally(() => clearTimeout(timer))
+  let addresses: { address: string }[]
+  try {
+    addresses = isIP(host)
+      ? [{ address: host }]
+      : await Promise.race([
+          lookup(host, { all: true, verbatim: true }),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('DNS lookup timed out')), 5000) }),
+        ]).finally(() => clearTimeout(timer))
+  } catch (error) {
+    throw new ScanFailure('navigation', error instanceof Error && error.message === 'DNS lookup timed out' ? error.message : 'The host name could not be resolved: ' + host)
+  }
   if (!addresses.length || addresses.some(item => !isPublicAddress(item.address)))
-    throw new Error('Scanning private or reserved network addresses is not allowed')
+    throw new ScanFailure('blocked', 'Scanning private or reserved network addresses is not allowed')
   return addresses[0]!.address
 }
 export async function assertPublicUrl(value: string): Promise<void> {
   const url = new URL(value)
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
-    throw new Error('Use a public HTTP or HTTPS URL without credentials')
+    throw new ScanFailure('blocked', 'Use a public HTTP or HTTPS URL without credentials')
   await resolvePublicHost(url.hostname)
 }
 export interface ScanNetwork {
@@ -112,7 +118,7 @@ export async function createScanNetwork(): Promise<ScanNetwork> {
     assertTarget: assertPublicUrl,
     assertHealthy: () => {
       if (blocked)
-        throw new Error('The page requested a blocked network destination')
+        throw new ScanFailure('blocked', 'The page requested a blocked network destination')
     },
     close: () => new Promise<void>((resolve) => {
       closed = true

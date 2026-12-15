@@ -6,13 +6,14 @@ import type { DefaultTreeAdapterMap } from 'parse5'
 import type { CandidateInspection } from '~~/shared/types/candidateInspection'
 import { INSPECTION_BYTES, INSPECTION_DURATIONS, INSPECTION_MAX_REDIRECTS } from '~~/shared/types/candidateInspection'
 import { resolvePublicHost } from './scanNetworkService'
+import { ApiError, ScanFailure } from '~~/server/utils/apiError'
 
 export interface InspectionOptions { url: string, durationMs: number, byteLimit: number }
 export function validateInspectionRequest(input: unknown): InspectionOptions {
   const value = input as Partial<InspectionOptions> | null
-  if (!value || typeof value.url !== 'string' || value.url.length > 4000 || !INSPECTION_DURATIONS.includes(value.durationMs as 5000) || !INSPECTION_BYTES.includes(value.byteLimit as 131072)) throw new Error('Invalid inspection limits or URL')
-  const url = new URL(value.url)
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP(S) URL without credentials')
+  if (!value || typeof value.url !== 'string' || value.url.length > 4000 || !INSPECTION_DURATIONS.includes(value.durationMs as 5000) || !INSPECTION_BYTES.includes(value.byteLimit as 131072)) throw new ApiError('invalid-request', 'Invalid inspection limits or URL')
+  const url = URL.canParse(value.url) ? new URL(value.url) : null
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new ApiError('invalid-request', 'Use an HTTP(S) URL without credentials')
   return { url: url.href, durationMs: value.durationMs!, byteLimit: value.byteLimit! }
 }
 export async function readInspectionPage(options: InspectionOptions, signal: AbortSignal, resolveHost = resolvePublicHost): Promise<{ html: string, finalUrl: string, contentType: string, bytes: number }> {
@@ -45,7 +46,7 @@ export async function readInspectionPage(options: InspectionOptions, signal: Abo
           return
         }
         const contentType = response.headers['content-type'] ?? ''
-        if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) return stop(new Error('The page returned HTTP ' + response.statusCode))
+        if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) >= 300) return stop(new ScanFailure('target-http', 'The page returned HTTP ' + response.statusCode))
         if (!/^text\/html(?:;|$)/i.test(contentType)) return stop(new Error('Only HTML pages can be inspected'))
         if (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity') return stop(new Error('Compressed responses are not supported for bounded inspection'))
         if (Number(response.headers['content-length']) > options.byteLimit) return stop(new Error('The HTML body exceeds the chosen byte limit'))
@@ -101,10 +102,10 @@ export function classifyStaticHtml(html: string): { title: string, suggestedType
 let active = 0
 export async function inspectCandidate(input: unknown): Promise<CandidateInspection> {
   const options = validateInspectionRequest(input)
-  if (active >= 2) throw new Error('Inspection is busy; try again after the current requests finish')
+  if (active >= 2) throw new ApiError('busy', 'Inspection is busy; try again after the current requests finish')
   active++
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(new Error('The inspection duration limit was reached')), options.durationMs)
+  const timeout = setTimeout(() => controller.abort(new ScanFailure('timeout', 'The inspection duration limit was reached')), options.durationMs)
   try {
     const page = await readInspectionPage(options, controller.signal)
     const classification = classifyStaticHtml(page.html)

@@ -19,19 +19,10 @@ export const useAccessibilityForm = () => {
     checkAccessibility(url.value, selectedTools.value, wcagLevel.value, selectedRunners.value)
   }
 
-  const exportReport = (format: 'json' | 'csv', results: DeepReadonly<AccessibilityCheckResults> | null) => {
-    if (!results) return
-    exportAccessibilityReport(format, results)
-  }
+  const exportReport = async (format: 'json' | 'csv', results: DeepReadonly<AccessibilityCheckResults> | null) => results ? exportAccessibilityReport(format, results) : null
 
-  const handlePDFGeneration = async (results: DeepReadonly<AccessibilityCheckResults> | null, kind: PDFReportKind) => {
-    if (!results) return
-    try {
-      await generatePDFReport(results, kind)
-    } catch {
-      throw new Error('PDF generation failed')
-    }
-  }
+  // Errors keep their explanation so the evaluator learns what failed.
+  const handlePDFGeneration = async (results: DeepReadonly<AccessibilityCheckResults> | null, kind: PDFReportKind) => results ? generatePDFReport(results, kind) : null
 
   watch(selectedTools, (newTools) => {
     if (newTools.includes('pa11y') && selectedRunners.value.length === 0) {

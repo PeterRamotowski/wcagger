@@ -16,7 +16,7 @@ import { groupedReport } from '~~/app/utils/groupedReport'
 import { MAX_REPORT_HISTORY, MAX_ASSESSMENT_HISTORY } from '~~/shared/utils/savedEvaluation'
 import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 
-const { isLoading, loadingStep, results, error, checkAccessibility, applyGroupingDecision, isGrouping, groupingError, setResults, resetTest } = useAccessibilityCheck()
+const { isLoading, loadingStep, results, error, partialFailures, checkAccessibility, applyGroupingDecision, isGrouping, groupingError, setResults, resetTest } = useAccessibilityCheck()
 const { url, selectedTools, selectedRunners, wcagLevel, handleFormSubmit, exportReport, handlePDFGeneration } = useAccessibilityForm()
 const mode = ref('quick')
 const { scanHistory, detachBatch, currentRunIds, batchJob, batchReport, batchError, batchMatches, startBatch, retryBatch, refreshBatch, drawSamples, evaluation, scans, busySampleId, busy: evaluationBusy, error: evaluationError, sampleErrors, currentScan, scanSample, buildReport } = useEvaluation()
@@ -159,10 +159,11 @@ const startSampleScan = (id: string) => {
 const sampleStatuses = computed(() => Object.fromEntries(evaluation.value.samples.map((sample) => {
   if (batchJob.value && batchMatches(selectedTools.value, selectedRunners.value)) {
     const statuses = batchJob.value.tasks.filter(task => task.sampleId === sample.id).map(task => task.attempts[task.attempts.length - 1]!.status)
-    const status = statuses.includes('running') ? 'scanning' : statuses.includes('queued') ? 'queued' : statuses.every(status => status === 'completed') ? 'scanned' : statuses.includes('completed') ? 'partial' : statuses.includes('failed') ? 'failed' : 'manual'
+    const found = batchJob.value.tasks.filter(task => task.sampleId === sample.id).reduce((total, task) => total + (task.attempts[task.attempts.length - 1]!.violations ?? 1), 0)
+    const status = statuses.includes('running') ? 'scanning' : statuses.includes('queued') ? 'queued' : statuses.every(status => status === 'completed') ? (found ? 'scanned' : 'scanned_clean') : statuses.includes('completed') ? 'partial' : statuses.includes('failed') ? 'failed' : 'manual'
     return [sample.id, status]
   }
-  return [sample.id, busySampleId.value === sample.id ? 'scanning' : currentScan(sample, selectedTools.value, selectedRunners.value) ? 'scanned' : scans.value[sample.id]?.status === 'partial' && scanMatchesSample(scans.value[sample.id], sample, evaluation.value.targetStandard, selectedTools.value, selectedRunners.value) ? 'partial' : scans.value[sample.id] ? 'stale' : sampleErrors.value[sample.id] ? 'failed' : sample.preparation === 'manual' ? 'manual' : 'unscanned']
+  return [sample.id, busySampleId.value === sample.id ? 'scanning' : currentScan(sample, selectedTools.value, selectedRunners.value) ? (scans.value[sample.id]!.results.evidence.observations.some(item => item.outcome === 'violation') ? 'scanned' : 'scanned_clean') : scans.value[sample.id]?.status === 'partial' && scanMatchesSample(scans.value[sample.id], sample, evaluation.value.targetStandard, selectedTools.value, selectedRunners.value) ? 'partial' : scans.value[sample.id] ? 'stale' : sampleErrors.value[sample.id] ? 'failed' : sample.preparation === 'manual' ? 'manual' : 'unscanned']
 })))
 const canBuildEvaluation = computed(() => {
   try {
@@ -226,21 +227,26 @@ const selectedError = ref<SelectedError | null>(null)
 const onFormSubmit = () => {
   handleFormSubmit((url, tools, standard, runners) => checkAccessibility(url, tools, standard, runners))
 }
-const onExportReport = (format: 'json' | 'csv') => {
-  exportReport(format, results.value)
-}
-const pdfBusy = ref(false)
-const onPDFGeneration = async (kind: PDFReportKind) => {
-  if (pdfBusy.value) return
-  pdfBusy.value = true
+const exportError = ref<string | null>(null)
+const exportDone = ref<string | null>(null)
+// One export at a time; the file is built in the background, so the editor stays usable meanwhile.
+const exportBusy = ref<'json' | 'csv' | 'pdf' | null>(null)
+const runExport = async (kind: 'json' | 'csv' | 'pdf', create: () => Promise<string | null>, fallback: string) => {
+  if (exportBusy.value) return
+  exportBusy.value = kind
+  exportError.value = null
+  exportDone.value = null
   try {
-    await handlePDFGeneration(results.value, kind)
-  } catch {
-    alert($t('pdf_generation_error'))
+    exportDone.value = await create()
+  } catch (cause) {
+    console.error('Export error:', cause)
+    exportError.value = kind === 'pdf' && cause instanceof Error && cause.message ? cause.message : fallback
   } finally {
-    pdfBusy.value = false
+    exportBusy.value = null
   }
 }
+const onExportReport = (format: 'json' | 'csv') => runExport(format, () => exportReport(format, results.value), $t('export_data_error'))
+const onPDFGeneration = (kind: PDFReportKind) => runExport('pdf', () => handlePDFGeneration(results.value, kind), $t('pdf_generation_error'))
 // Provide error selection method to child components
 const selectError = (errorData: SelectedError) => {
   selectedError.value = errorData
@@ -401,6 +407,20 @@ provide('selectError', selectError)
         v-if="results && !isLoading"
         class="mt-8"
       >
+        <div
+          v-if="partialFailures && !results.evidence.evaluation"
+          role="alert"
+          class="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900"
+          data-partial-scan
+        >
+          <h3 class="font-semibold">
+            {{ $t('scan_partial_title') }}
+          </h3>
+          <p>{{ $t('scan_partial_help') }}</p>
+          <p class="mt-2 [overflow-wrap:anywhere]">
+            {{ partialFailures }}
+          </p>
+        </div>
         <ReportWorkingReport
           v-if="results.evidence.evaluation && results.evidence.grouping"
           :results="results"
@@ -450,7 +470,9 @@ provide('selectError', selectError)
           </div>
 
           <ExportReportSection
-            :busy="pdfBusy"
+            :busy="exportBusy"
+            :error="exportError"
+            :done="exportDone"
             @export="onExportReport"
             @generate-pdf="onPDFGeneration"
           />

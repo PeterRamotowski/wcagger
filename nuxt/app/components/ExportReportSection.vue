@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import type { PDFReportKind } from '~~/shared/types/accessibility'
 
-defineProps<{ busy?: boolean }>()
+defineProps<{ busy?: 'json' | 'csv' | 'pdf' | null, error?: string | null, done?: string | null }>()
 defineEmits<{ export: [format: 'json' | 'csv'], generatePdf: [kind: PDFReportKind] }>()
 const kind = ref<PDFReportKind>('working')
 </script>
@@ -33,12 +33,12 @@ const kind = ref<PDFReportKind>('working')
     </fieldset>
     <button
       type="button"
-      :disabled="busy"
+      :disabled="!!busy"
       class="mt-4 px-4 py-2 bg-blue-700 text-white rounded-lg hover:bg-blue-800 focus:ring-2 focus:ring-blue-500 transition-colors disabled:opacity-60"
       data-generate-pdf
       @click="$emit('generatePdf', kind)"
     >
-      {{ $t(busy ? 'export_pdf_busy' : 'generate_pdf_report') }}
+      {{ $t(busy === 'pdf' ? 'export_pdf_busy' : 'generate_pdf_report') }}
     </button>
     <div class="mt-6 border-t border-gray-200 pt-4">
       <p class="text-sm font-semibold">
@@ -52,12 +52,32 @@ const kind = ref<PDFReportKind>('working')
           v-for="format in ['json', 'csv'] as const"
           :key="format"
           type="button"
-          class="px-4 py-2 border border-gray-400 rounded-lg hover:bg-gray-50 focus:ring-2 focus:ring-blue-500 transition-colors"
+          :disabled="!!busy"
+          :data-export-format="format"
+          class="px-4 py-2 border border-gray-400 rounded-lg hover:bg-gray-50 focus:ring-2 focus:ring-blue-500 transition-colors disabled:opacity-60"
           @click="$emit('export', format)"
         >
-          {{ $t('export_' + format) }}
+          {{ $t(busy === format ? 'export_preparing' : 'export_' + format) }}
         </button>
       </div>
     </div>
+    <div
+      v-if="error"
+      role="alert"
+      class="mt-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800"
+      data-export-error
+    >
+      <p class="font-semibold">
+        {{ $t('export_error_title') }}
+      </p>
+      <p>{{ error }}</p>
+    </div>
+    <p
+      class="mt-4 text-sm text-green-800"
+      role="status"
+      data-export-done
+    >
+      {{ done && !error ? $t('export_pdf_done', { name: done }) : '' }}
+    </p>
   </div>
 </template>

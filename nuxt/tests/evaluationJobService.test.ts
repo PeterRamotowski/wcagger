@@ -110,6 +110,8 @@ describe('durable evaluation jobs', () => {
     const job = await service.create({ evaluation, tools: ['axe', 'pa11y'], runners: ['htmlcs'] })
     const final = await finished(service, job.id)
     expect(final.tasks.map(task => task.attempts[0]!.status)).toEqual(['completed', 'failed', 'skipped', 'skipped'])
+    expect(final.tasks[0]!.attempts[0]!.violations).toBe(evidence('x', 'axe').evidence.observations.filter(item => item.outcome === 'violation').length)
+    expect(final.tasks[1]!.attempts[0]).toMatchObject({ failure: 'engine', error: 'Browser disconnected' })
     expect((await service.report(job.id)).evidence.runs).toHaveLength(1)
     expect(final.status).toBe('incomplete')
   })
@@ -123,7 +125,7 @@ describe('durable evaluation jobs', () => {
       await service.retry(job.id)
     }
     expect((await finished(service, job.id)).status).toBe('failed')
-    await expect(service.retry(job.id)).rejects.toThrow('three attempts')
+    await expect(service.retry(job.id)).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('three attempts') })
     const report = await service.report(job.id)
     expect(report.evidence.grouping!.summary.rawObservations).toBe(0)
     expect(report.evidence.evaluation!.execution!.status).toBe('failed')
@@ -141,6 +143,7 @@ describe('durable evaluation jobs', () => {
     const job = await service.create({ evaluation: definition(), tools: ['axe'] })
     const final = await finished(service, job.id)
     expect(final.tasks.map(task => task.attempts[0]!.status)).toEqual(['failed', 'completed'])
+    expect(final.tasks[0]!.attempts[0]).toMatchObject({ failure: 'timeout', error: 'Sample scan timed out (limit: 1 s)' })
   })
   it('recovers interrupted attempts after restart without turning old work into success', async () => {
     const path = await directory()
@@ -156,10 +159,30 @@ describe('durable evaluation jobs', () => {
     const restored = new EvaluationJobService(path)
     const recovered = await restored.get(job.id)
     expect(recovered.status).toBe('failed')
-    expect(recovered.tasks[0]!.attempts[0]!.error).toContain('server restart')
+    expect(recovered.tasks[0]!.attempts[0]).toMatchObject({ failure: 'interrupted', error: expect.stringContaining('server restart') })
     expect(JSON.stringify(recovered)).not.toContain('observations')
-    await expect(restored.get('missing')).rejects.toThrow('not found')
+    await expect(restored.get('missing')).rejects.toMatchObject({ code: 'not-found' })
   })
+})
+
+it('records why a sample failed: blocked, unreachable, timed out or a failing engine', async () => {
+  const { ScanFailure } = await import('../server/utils/apiError')
+  const failures: Record<string, Error> = { 0: new ScanFailure('blocked', 'Scanning private or reserved network addresses is not allowed'), 1: new ScanFailure('navigation', 'The page could not be loaded: net::ERR_NAME_NOT_RESOLVED'), 2: new ScanFailure('target-http', 'Target page returned HTTP 500') }
+  const service = new EvaluationJobService(await directory(), async (request, update) => {
+    const failure = failures[request.url.slice(-1)]
+    if (failure) throw failure
+    await update({ key: 'axe', status: 'running' })
+    await update({ key: 'axe', status: 'completed', result: { ...evidence(request.url, 'axe'), evidence: { ...evidence(request.url, 'axe').evidence, observations: evidence(request.url, 'axe').evidence.observations.filter(item => item.outcome !== 'violation') } } })
+  })
+  await expect(service.create({ evaluation: { ...definition(1), samples: [] }, tools: ['axe'] })).rejects.toMatchObject({ code: 'invalid-request' })
+  const job = await service.create({ evaluation: definition(4), tools: ['axe'] })
+  const final = await finished(service, job.id)
+  expect(final.tasks.map(task => task.attempts[0]!.failure)).toEqual(['blocked', 'navigation', 'target-http', undefined])
+  expect(final.tasks[3]!.attempts[0]).toMatchObject({ status: 'completed', violations: 0 })
+  expect(final.status).toBe('incomplete')
+  const retried = await service.retry(job.id)
+  expect(retried.tasks.map(task => task.attempts.length)).toEqual([1, 2, 2, 1])
+  await finished(service, job.id)
 })
 
 it('persists grouping decisions separately from engine attempts and restores them with the report', async () => {

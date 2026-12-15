@@ -10,6 +10,7 @@ import type { FindingGroupingDecision } from '~~/shared/types/scanEvidence'
 import { groupScanEvidence } from './findingGroupingService'
 import { ResultsProcessor } from './resultsProcessor'
 import { combineEvaluationResults } from './evaluationResultsService'
+import { ApiError, ScanFailure, scanFailureKind } from '~~/server/utils/apiError'
 
 interface StoredAttempt extends EngineAttempt {
   result?: AccessibilityCheckResults
@@ -61,7 +62,7 @@ export class EvaluationJobService {
         for (const task of job.tasks) {
           const attempt = latest(task.attempts)
           if (attempt.status === 'running' || (attempt.status === 'queued' && attempt.startedAt))
-            Object.assign(attempt, { status: 'failed', error: 'Scan interrupted by server restart', completedAt: new Date().toISOString() })
+            Object.assign(attempt, { status: 'failed', failure: 'interrupted', error: 'Scan interrupted by server restart', completedAt: new Date().toISOString() })
         }
         this.updateStatus(job)
         await this.save(job)
@@ -114,21 +115,26 @@ export class EvaluationJobService {
   }
 
   private present(job: StoredJob): EvaluationJob {
-    return structuredClone({ ...job, tasks: job.tasks.map(task => ({ ...task, attempts: task.attempts.map(attempt => ({ id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, completedAt: attempt.completedAt, error: attempt.error })) })) })
+    return structuredClone({ ...job, tasks: job.tasks.map(task => ({ ...task, attempts: task.attempts.map(attempt => ({ id: attempt.id, status: attempt.status, startedAt: attempt.startedAt, completedAt: attempt.completedAt, error: attempt.error, ...(attempt.failure && { failure: attempt.failure }), ...(attempt.status === 'completed' && attempt.result && { violations: attempt.result.evidence.observations.filter(item => item.outcome === 'violation').length }) })) })) })
   }
 
   async create(input: unknown): Promise<EvaluationJob> {
     await this.init()
     if (!input || typeof input !== 'object')
-      throw new Error('Invalid batch request')
+      throw new ApiError('invalid-request', 'Invalid batch request')
     const body = input as Record<string, unknown>
-    const evaluation = validateEvaluation(body.evaluation)
-    const config = new AccessibilityRequestValidator().validate({ url: evaluation.samples[0]!.url, tools: body.tools, runners: body.runners, standard: evaluation.targetStandard })
+    let evaluation, config
+    try {
+      evaluation = validateEvaluation(body.evaluation)
+      config = new AccessibilityRequestValidator().validate({ url: evaluation.samples[0]!.url, tools: body.tools, runners: body.runners, standard: evaluation.targetStandard })
+    } catch (error) {
+      throw new ApiError('invalid-request', error instanceof Error ? error.message : 'Invalid batch request')
+    }
     await this.sweep()
     if (this.jobs.size >= 20)
-      throw new Error('The retained evaluation limit is reached; jobs expire after 24 hours')
+      throw new ApiError('busy', 'The retained evaluation limit is reached; jobs expire after 24 hours')
     if ([...this.jobs.values()].filter(job => !terminal(job)).length >= 4)
-      throw new Error('The scan queue is full; wait for an evaluation to finish')
+      throw new ApiError('busy', 'The scan queue is full; wait for an evaluation to finish')
     const keys = KEYS.filter(key => key === 'axe' ? config.tools.includes('axe') : config.tools.includes('pa11y') && config.runners?.includes(key.split(':')[1]!))
     const now = new Date().toISOString()
     const job: StoredJob = {
@@ -153,7 +159,7 @@ export class EvaluationJobService {
     await this.init()
     const job = this.jobs.get(id)
     if (!job || Date.parse(job.expiresAt) <= Date.now())
-      throw new Error('Evaluation job not found or expired')
+      throw new ApiError('not-found', 'Evaluation job not found or expired')
     await this.writes.get(id)
     return job
   }
@@ -161,12 +167,13 @@ export class EvaluationJobService {
   async retry(id: string): Promise<EvaluationJob> {
     const job = await this.find(id)
     if (!terminal(job))
-      throw new Error('Wait until the current scan finishes')
+      throw new ApiError('conflict', 'Wait until the current scan finishes')
     if ([...this.jobs.values()].filter(job => !terminal(job)).length >= 4)
-      throw new Error('The scan queue is full; wait for an evaluation to finish')
-    const failed = job.tasks.filter(task => latest(task.attempts).status === 'failed' && task.attempts.length < 3)
+      throw new ApiError('busy', 'The scan queue is full; wait for an evaluation to finish')
+    // A blocked destination fails the same way every time, so it is not retried.
+    const failed = job.tasks.filter(task => latest(task.attempts).status === 'failed' && latest(task.attempts).failure !== 'blocked' && task.attempts.length < 3)
     if (!failed.length)
-      throw new Error('No failed engine work is eligible for retry (maximum three attempts)')
+      throw new ApiError('conflict', 'No failed engine work is eligible for retry (maximum three attempts)')
     for (const task of failed)
       task.attempts.push({ id: randomUUID(), status: 'queued' })
     this.updateStatus(job)
@@ -203,10 +210,10 @@ export class EvaluationJobService {
   async review(id: string, runIds: string[], decisions: FindingGroupingDecision[]) {
     const job = await this.find(id)
     if (!terminal(job))
-      throw new Error('Wait until the evaluation finishes before reviewing grouping')
+      throw new ApiError('conflict', 'Wait until the evaluation finishes before reviewing grouping')
     const current = await this.report(id)
     if (JSON.stringify([...runIds].sort()) !== JSON.stringify(current.evidence.runs.map(run => run.id).sort()))
-      throw new Error('The scan evidence changed; rebuild the report before reviewing')
+      throw new ApiError('conflict', 'The scan evidence changed; rebuild the report before reviewing')
     groupScanEvidence(current.evidence, decisions)
     job.decisions = structuredClone(decisions)
     await this.save(job)
@@ -236,7 +243,7 @@ export class EvaluationJobService {
         } catch (error) {
           this.active.delete(key)
           for (const task of job.tasks.filter(task => task.sampleId === sampleId && latest(task.attempts).status === 'queued'))
-            Object.assign(latest(task.attempts), { status: 'failed', error: 'Could not persist scan state', completedAt: new Date().toISOString() })
+            Object.assign(latest(task.attempts), { status: 'failed', failure: 'interrupted', error: 'Could not persist scan state', completedAt: new Date().toISOString() })
           this.updateStatus(job)
           throw error
         }
@@ -256,7 +263,7 @@ export class EvaluationJobService {
     const sample = job.evaluation.samples.find(sample => sample.id === sampleId)!
     const tasks = job.tasks.filter(task => task.sampleId === sampleId && latest(task.attempts).status === 'queued')
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), this.sampleTimeout)
+    const timer = setTimeout(() => controller.abort(new ScanFailure('timeout', 'Sample scan timed out (limit: ' + Math.ceil(this.sampleTimeout / 1000) + ' s)')), this.sampleTimeout)
     try {
       await this.execute({ url: sample.url, standard: job.evaluation.targetStandard, tools: [...new Set(tasks.map(task => task.key === 'axe' ? 'axe' : 'pa11y'))], runners: tasks.filter(task => task.key !== 'axe').map(task => task.key.split(':')[1]!) }, async (update) => {
         const task = tasks.find(task => task.key === update.key)
@@ -273,21 +280,23 @@ export class EvaluationJobService {
             throw new Error('Evaluation evidence limit reached (20,000 observations)')
           attempt.result = update.result
         }
-        Object.assign(attempt, { status: update.status, ...(update.status === 'running' ? { startedAt: new Date().toISOString() } : { completedAt: new Date().toISOString(), error: update.error }) })
+        Object.assign(attempt, { status: update.status, ...(update.status === 'running' ? { startedAt: new Date().toISOString() } : { completedAt: new Date().toISOString(), error: update.error, ...(update.status === 'failed' && { failure: update.failure ?? 'engine' }) }) })
         await this.save(job)
       }, controller.signal)
     } catch (error) {
+      // The deadline wins over whatever error the stopped browser produced.
+      const deadline = controller.signal.reason instanceof ScanFailure ? controller.signal.reason : null
       for (const task of tasks) {
         const attempt = latest(task.attempts)
         if (['queued', 'running'].includes(attempt.status))
-          Object.assign(attempt, { status: 'failed', error: error instanceof Error ? error.message : 'Sample scan failed', completedAt: new Date().toISOString() })
+          Object.assign(attempt, { status: 'failed', failure: deadline ? 'timeout' : scanFailureKind(error), error: deadline ? deadline.message : error instanceof Error ? error.message : 'Sample scan failed', completedAt: new Date().toISOString() })
       }
     } finally {
       clearTimeout(timer)
       for (const task of tasks) {
         const attempt = latest(task.attempts)
         if (['queued', 'running'].includes(attempt.status))
-          Object.assign(attempt, { status: 'failed', error: 'Engine did not complete', completedAt: new Date().toISOString() })
+          Object.assign(attempt, { status: 'failed', failure: 'interrupted', error: 'Engine did not complete', completedAt: new Date().toISOString() })
       }
     }
   }

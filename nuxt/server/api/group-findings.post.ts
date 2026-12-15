@@ -1,3 +1,4 @@
+import { apiFailure } from '~~/server/utils/apiError'
 import { evaluationJobs } from '~~/server/services/evaluationJobService'
 import { validateScanEvidence, reviewGrouping } from '~~/server/services/groupingReviewService'
 
@@ -10,6 +11,6 @@ export default defineEventHandler(async (event) => {
     if (jobId) await evaluationJobs.review(jobId, evidence.runs.map(run => run.id), data.decisions)
     return { success: true, data }
   } catch (error) {
-    throw createError({ statusCode: 400, statusMessage: error instanceof Error ? error.message : 'Invalid grouping request' })
+    throw apiFailure(event, error, 'invalid-request', 'Invalid grouping request')
   }
 })

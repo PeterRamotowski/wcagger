@@ -5,6 +5,7 @@ import type { CandidateInspection } from '~~/shared/types/candidateInspection'
 import { INSPECTION_BYTES, INSPECTION_DURATIONS } from '~~/shared/types/candidateInspection'
 import { normalizeCandidateInspection, normalizeCandidateTypes } from '~~/shared/utils/candidateInspection'
 import { parseTypeTags } from '~~/shared/utils/evaluation'
+import { apiErrorMessage } from '~~/shared/utils/apiProblem'
 
 const props = defineProps<{ candidates: SamplingCandidate[], busy: boolean }>()
 const emit = defineEmits<{ apply: [value: { id: string, name: string, typeTags: string[], inspection: CandidateInspection }] }>()
@@ -54,8 +55,7 @@ async function inspect() {
     types.value = [...new Set([...(candidate.value?.typeTags ?? []), ...response.suggestedTypes])].join(', ')
   } catch (failure) {
     if (context.value !== basis) return
-    const cause = failure as { data?: { statusMessage?: string }, message?: string }
-    error.value = cause.data?.statusMessage ?? cause.message ?? 'Inspection failed'
+    error.value = apiErrorMessage(failure, 'Inspection failed')
   } finally { running.value = false }
 }
 function apply() {

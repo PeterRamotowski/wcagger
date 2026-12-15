@@ -1,9 +1,10 @@
+import { apiFailure } from '~~/server/utils/apiError'
 import { evaluationJobs } from '~~/server/services/evaluationJobService'
 
 export default defineEventHandler(async (event) => {
   try {
     return await evaluationJobs.create(await readBody(event))
   } catch (error) {
-    throw createError({ statusCode: 400, statusMessage: error instanceof Error ? error.message : 'Invalid evaluation job' })
+    throw apiFailure(event, error, 'internal', 'Could not start the evaluation')
   }
 })

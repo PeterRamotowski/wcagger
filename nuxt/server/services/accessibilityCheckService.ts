@@ -7,6 +7,7 @@ import { createBrowser, configurePage, defaultBrowserConfig } from '~~/server/ut
 import { AxeAnalysisService } from '~~/server/services/axeAnalysisService'
 import { Pa11yAnalysisService } from '~~/server/services/pa11yAnalysisService'
 import { defaultResultsProcessor } from '~~/server/services/resultsProcessor'
+import { ScanFailure } from '~~/server/utils/apiError'
 import type { AccessibilityCheckResults, AxeProcessedResults, Pa11yProcessedResults, TestRequest } from '~~/shared/types/accessibility'
 
 async function finishWithin(operation: () => Promise<void>, timeout: number, onTimeout = () => {
@@ -69,33 +70,43 @@ export class AccessibilityCheckService {
     const timer = setTimeout(close, this.timeoutMs)
     signal?.addEventListener('abort', close, { once: true })
     let results = this.resultsProcessor.createInitialResults(request.url)
+    // A deadline or cancellation can surface as any browser error; report it as what it is.
+    const stopped = () => expired && !signal?.aborted ? new ScanFailure('timeout', 'Sample scan timed out (limit: ' + Math.ceil(this.timeoutMs / 1000) + ' s)') : signal?.aborted ? (signal.reason instanceof ScanFailure ? signal.reason : new ScanFailure('interrupted', 'Scan cancelled')) : null
+    const classify = (error: unknown, kind: 'navigation' | 'engine') => stopped() ?? (error instanceof ScanFailure ? error : new ScanFailure(error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : kind, (kind === 'navigation' ? 'The page could not be loaded: ' : '') + (error instanceof Error && error.message ? error.message : 'Engine scan failed')))
     try {
       if (signal?.aborted)
-        throw new Error('Scan cancelled')
+        throw new ScanFailure('interrupted', 'Scan cancelled')
       network = await this.networkFactory()
       await network.assertTarget(request.url)
       browser = await this.browserFactory({ ...defaultBrowserConfig, additionalArgs: network.args })
-      if (expired || signal?.aborted)
-        throw new Error('Sample scan timed out or was cancelled')
+      if (stopped())
+        throw stopped()
       page = await browser.newPage()
       await configurePage(page)
-      const navigation = await page.goto(request.url, { waitUntil: request.tools.includes('axe') ? 'networkidle0' : 'networkidle2', timeout: defaultBrowserConfig.timeout })
+      let navigation
+      try {
+        navigation = await page.goto(request.url, { waitUntil: request.tools.includes('axe') ? 'networkidle0' : 'networkidle2', timeout: defaultBrowserConfig.timeout })
+      } catch (error) {
+        network.assertHealthy?.()
+        throw classify(error, 'navigation')
+      }
       network.assertHealthy?.()
       if (navigation && navigation.status() >= 400)
-        throw new Error('Target page returned HTTP ' + navigation.status())
+        throw new ScanFailure('target-http', 'Target page returned HTTP ' + navigation.status())
       const documentContext = { page, documentId: randomUUID() }
       const executeEngine = async (key: EngineTaskKey, analyze: () => Promise<AccessibilityCheckResults>) => {
-        if (expired || signal?.aborted)
-          throw new Error('Sample scan timed out or was cancelled')
+        if (stopped())
+          throw stopped()
         await onEngine?.({ key, status: 'running' })
         try {
           const incoming = await analyze()
           network?.assertHealthy?.()
           await onEngine?.({ key, status: 'completed', result: incoming })
         } catch (error) {
+          const failure = classify(error, 'engine')
           if (!onEngine)
-            throw error
-          await onEngine({ key, status: 'failed', error: error instanceof Error ? error.message : 'Engine scan failed' })
+            throw failure
+          await onEngine({ key, status: 'failed', error: failure.message, failure: failure.kind })
         }
       }
       const initial = () => ({ ...this.resultsProcessor.createInitialResults(request.url), evidence: { ...results.evidence, runs: [], observations: [], grouping: undefined } })

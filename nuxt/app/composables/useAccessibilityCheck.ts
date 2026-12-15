@@ -1,5 +1,6 @@
 import type { EvidenceGrouping, FindingGroupingDecision } from '~~/shared/types/scanEvidence'
 import { useI18n } from '#i18n'
+import { apiErrorMessage, apiProblem, engineFailureText } from '~~/shared/utils/apiProblem'
 
 export const useAccessibilityCheck = () => {
   const { t } = useI18n()
@@ -9,6 +10,8 @@ export const useAccessibilityCheck = () => {
   const error = ref<string | null>(null)
   const isGrouping = ref(false)
   const groupingError = ref<string | null>(null)
+  // Engines that failed while others produced evidence; the results are incomplete.
+  const partialFailures = ref<string | null>(null)
 
   const checkAccessibility = async (url: string, tools: string[], standard: string, runners?: string[]) => {
     if (!url.trim()) return
@@ -17,6 +20,7 @@ export const useAccessibilityCheck = () => {
     error.value = null
     results.value = null
     groupingError.value = null
+    partialFailures.value = null
 
     try {
       const urlPattern = /^https?:\/\/.+/
@@ -38,13 +42,14 @@ export const useAccessibilityCheck = () => {
 
       if (response.success) {
         results.value = response.data!
+        partialFailures.value = response.failures?.length ? engineFailureText(response.failures) : null
         loadingStep.value = t('accessibility_check_complete')
       } else {
         throw new Error(response.error || 'Failed to check accessibility')
       }
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : 'An unexpected error occurred'
-      error.value = errorMessage
+      const failures = apiProblem(err)?.failures
+      error.value = failures && failures.length > 1 ? engineFailureText(failures) : apiErrorMessage(err, 'An unexpected error occurred')
       console.error('Accessibility check error:', err)
     } finally {
       isLoading.value = false
@@ -64,7 +69,7 @@ export const useAccessibilityCheck = () => {
         results.value = { ...current, evidence: { ...current.evidence, grouping: response.data } }
       }
     } catch (error) {
-      if (results.value === current) groupingError.value = error instanceof Error ? error.message : 'Could not update grouping'
+      if (results.value === current) groupingError.value = apiErrorMessage(error, 'Could not update grouping')
     } finally {
       isGrouping.value = false
     }
@@ -75,6 +80,7 @@ export const useAccessibilityCheck = () => {
     loadingStep.value = t('initializing_accessibility_check')
     results.value = null
     error.value = null
+    partialFailures.value = null
   }
 
   return {
@@ -82,6 +88,7 @@ export const useAccessibilityCheck = () => {
     loadingStep: readonly(loadingStep),
     results: readonly(results),
     error: readonly(error),
+    partialFailures: readonly(partialFailures),
 
     isGrouping: readonly(isGrouping),
     groupingError: readonly(groupingError),
@@ -89,6 +96,7 @@ export const useAccessibilityCheck = () => {
     setResults: (value: AccessibilityCheckResults) => {
       results.value = value
       error.value = null
+      partialFailures.value = null
       groupingError.value = null
     },
     checkAccessibility,
