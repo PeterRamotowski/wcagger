@@ -1,5 +1,8 @@
 <script setup lang="ts">
+const { locale } = useI18n()
+
 useHead({
+  htmlAttrs: { lang: locale },
   title: 'WCAG Compliance Checker',
   meta: [
     { name: 'description', content: 'Professional WCAG compliance checker using Axe and Pa11y for comprehensive web accessibility auditing.' },
@@ -22,6 +25,5 @@ useHead({
 <style>
 html {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  scroll-behavior: smooth;
 }
 </style>

@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
+import { version as wcagger } from '~~/package.json'
 import { getPa11yStandard } from '~~/server/utils/wcagMapping'
 import type { AxeResults } from 'axe-core'
 import type { EngineEvidence, ObservationOutcome, Pa11yScanResults, ScanObservation } from '~~/shared/types/scanEvidence'
@@ -11,16 +12,16 @@ interface RunContext {
   completedAt: string
 }
 
-const load = createRequire(import.meta.url)
 // Pa11y does not report its engine versions. An unknown version stays unrecorded, which turns version-bound matching off.
-function packageVersion(read: () => unknown): string | undefined {
+// Read at scan time: while the production bundle is still loading, import.meta.url does not point to it yet.
+function packageVersion(name: string): string | undefined {
   try {
-    return (read() as { version: string }).version
+    return (createRequire(import.meta.url)(name + '/package.json') as { version: string }).version
   } catch { return undefined }
 }
 export const PA11Y_ENGINE_VERSIONS: Partial<Record<string, string>> = {
-  axe: packageVersion(() => load('axe-core/package.json')),
-  htmlcs: packageVersion(() => load('@pa11y/html_codesniffer/package.json')),
+  get axe() { return packageVersion('axe-core') },
+  get htmlcs() { return packageVersion('@pa11y/html_codesniffer') },
 }
 
 export function createAxeEvidence(results: AxeResults, context: RunContext, tags: string[], timeout?: number): EngineEvidence {
@@ -66,7 +67,7 @@ export function createAxeEvidence(results: AxeResults, context: RunContext, tags
       requestedUrl: context.url,
       resolvedUrl: results.url,
       standard: context.standard,
-      configuration: { tags, timeout },
+      configuration: { tags, timeout, wcagger },
     }],
     observations,
   }
@@ -87,7 +88,7 @@ export function createPa11yEvidence(results: Pa11yScanResults, context: RunConte
     requestedUrl: context.url,
     resolvedUrl: results.pageUrl,
     standard: context.standard,
-    configuration: { standard: getPa11yStandard(context.standard), runners: [...runners], timeout: 20000, wait: 2000 },
+    configuration: { standard: getPa11yStandard(context.standard), runners: [...runners], timeout: 20000, wait: 2000, wcagger },
   }))
   const observations: ScanObservation[] = results.issues.map((issue) => {
     const run = runs.find(item => item.runner === (issue.runner ?? 'unknown'))!

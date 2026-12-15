@@ -30,6 +30,9 @@ export interface EngineRun {
     standard?: string
     viewport?: { width: number, height: number }
     userAgent?: string
+    // Missing from scans made before these were recorded.
+    browser?: string
+    wcagger?: string
     tags?: string[]
     runners?: string[]
     timeout?: number

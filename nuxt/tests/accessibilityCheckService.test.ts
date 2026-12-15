@@ -25,7 +25,7 @@ vi.mock('@axe-core/puppeteer', () => ({
   },
 }))
 function setup() {
-  const page = { goto: vi.fn(), close: vi.fn(), setViewport: vi.fn(), setUserAgent: vi.fn() }
+  const page = { goto: vi.fn(), close: vi.fn(), setViewport: vi.fn(), setUserAgent: vi.fn(), browser: () => ({ userAgent: async () => 'HeadlessChrome/148.0.0.0' }) }
   const browser = { newPage: vi.fn().mockResolvedValue(page), close: vi.fn() }
   vi.mocked(puppeteer.launch).mockResolvedValue(browser as unknown as Browser)
   scanners.axe.mockResolvedValue(axeResults())

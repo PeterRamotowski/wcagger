@@ -34,6 +34,8 @@ export class Pa11yAnalysisService {
         page,
         ignoreUrl: true,
         viewport: defaultBrowserConfig.viewport,
+        // Keep the identity the page was loaded with; Pa11y would otherwise set its own.
+        userAgent: '',
         timeout: 20000,
         wait: 2000,
         includeNotices: true,

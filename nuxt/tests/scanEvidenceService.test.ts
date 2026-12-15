@@ -48,7 +48,7 @@ describe('Axe evidence', () => {
       tool: 'axe', engine: 'axe', engineVersion: '4.11.4', status: 'completed',
       requestedUrl: runContext.url, resolvedUrl: 'https://example.test/resolved',
       startedAt: runContext.startedAt, completedAt: runContext.completedAt,
-      standard: 'WCAG22AA', configuration: { tags: ['wcag2a'], timeout: 20000 },
+      standard: 'WCAG22AA', configuration: { tags: ['wcag2a'], timeout: 20000, wcagger: expect.stringMatching(/^\d+\.\d+\.\d+$/) },
     })
     expect(evidence.observations.every(item => item.runId === evidence.runs[0]?.id)).toBe(true)
     expect(evidence.observations.filter(item => item.element).every(item => item.element?.documentId === item.runId)).toBe(true)

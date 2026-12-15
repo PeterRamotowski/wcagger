@@ -111,9 +111,10 @@ export async function attachDocumentIdentity(evidence: EngineEvidence, context: 
   try {
     const result = await context.page.evaluate(inspectDocument, context.documentId, targets.map(item => item.element!.locator))
     const fingerprint = createHash('sha256').update(result.state).digest('hex')
+    const browser = await context.page.browser().version()
     const identities = new Map(targets.map((item, index) => [item.id, result.identities[index]]))
     return {
-      runs: evidence.runs.map(run => ({ ...run, configuration: { ...run.configuration, ...result.environment }, capture: { documentId: result.documentId, fingerprint, stable: before !== undefined && before === fingerprint } })),
+      runs: evidence.runs.map(run => ({ ...run, configuration: { ...run.configuration, ...result.environment, browser }, capture: { documentId: result.documentId, fingerprint, stable: before !== undefined && before === fingerprint } })),
       observations: evidence.observations.map(item => ({
         ...item,
         element: item.element

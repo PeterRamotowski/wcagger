@@ -209,7 +209,7 @@ export function buildWorkingReport(report: Omit<GroupedReport, 'working'>): Work
     criteria: criteria.filter(item => item.counts['not-tested'] < samples.length), untested: criteria.filter(item => item.counts['not-tested'] === samples.length).map(item => item.id), prompts, work,
     processes: (report.processes ?? []).map(item => ({ name: item.name, paths: item.paths.length, steps: item.paths.reduce((sum, path) => sum + path.steps.length, 0), gaps: item.gapCount })),
     environment: {
-      engines: unique(report.runs.map(run => [run.tool === 'axe' ? 'Axe' : 'Pa11y / ' + (run.engine === 'htmlcs' ? 'HTMLCS' : run.engine === 'axe' ? 'Axe' : run.runner ?? run.engine), run.engineVersion].filter(Boolean).join(' '))).sort(),
+      engines: unique(report.runs.flatMap(run => [[run.tool === 'axe' ? 'Axe' : 'Pa11y / ' + (run.engine === 'htmlcs' ? 'HTMLCS' : run.engine === 'axe' ? 'Axe' : run.runner ?? run.engine), run.engineVersion].filter(Boolean).join(' '), run.configuration.browser?.replace('/', ' ') ?? '', run.configuration.wcagger ? 'WCAGger ' + run.configuration.wcagger : '']).filter(Boolean)).sort(),
       viewports: unique(report.runs.flatMap(run => run.configuration.viewport ? [run.configuration.viewport.width + ' × ' + run.configuration.viewport.height] : [])),
       tested: unique(records.map(item => item.environment.trim()).filter(Boolean)), methods: ASSESSMENT_METHODS.filter(method => methods.includes(method)),
     },

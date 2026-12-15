@@ -79,9 +79,9 @@ const places = (item: PresentedManualProblem, status: ManualProblemStatus) => it
       class="mt-3 space-y-2 rounded border border-gray-300 bg-white p-3 [overflow-wrap:anywhere]"
       data-manual-problem
     >
-      <h5 class="font-semibold">
+      <h4 class="font-semibold">
         {{ item.title }}
-      </h5>
+      </h4>
       <p class="whitespace-pre-wrap">
         {{ item.description }}
       </p>

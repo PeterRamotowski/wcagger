@@ -127,9 +127,9 @@ watch(() => props.report.decisions, () => {
         class="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
         data-grouping-candidate
       >
-        <h5 class="font-semibold">
+        <h4 class="font-semibold">
           {{ $t('group_review_' + item.reason.replaceAll('-', '_')) }}
-        </h5>
+        </h4>
         <p>{{ item.title }} · {{ item.issueType }} · {{ $t('group_outcome_' + item.outcome) }}</p>
         <p v-if="item.shared">
           {{ $t(item.reason === 'same-text-colour' ? 'group_shared_colour' : 'group_shared_selector') }}: <code class="break-all">{{ item.shared }}</code>

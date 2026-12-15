@@ -34,6 +34,22 @@ describe('document identity in Chromium', () => {
     expect(direct.observations[1]?.element?.identity).toBeUndefined()
   })
 
+  it('records the real browser and the WCAGger version for both scanners', async () => {
+    const context = { page, documentId: 'browser-document' }
+    await page.goto('data:text/html,<html lang="en"><title>Page</title><main>Text</main></html>')
+    const runs = [
+      ...(await new AxeAnalysisService(browser).analyze(page.url(), 'WCAG21AA', context)).evidence.runs,
+      ...(await new Pa11yAnalysisService(browser).analyze(page.url(), 'WCAG21AA', ['htmlcs'], context)).evidence.runs,
+    ]
+    const version = await browser.version()
+    expect(runs).toHaveLength(2)
+    for (const { configuration } of runs) {
+      expect(configuration.browser).toBe(version)
+      expect(configuration.userAgent).toBe((await browser.userAgent()).replace('HeadlessChrome', 'Chrome'))
+      expect(configuration.wcagger).toMatch(/^\d+\.\d+\.\d+$/)
+    }
+  }, 20000)
+
   it('preserves identity through scanner script injection but rejects changed DOM state', async () => {
     await page.setContent('<button id="search">Search</button>')
     const context = { page, documentId: 'script-document' }
