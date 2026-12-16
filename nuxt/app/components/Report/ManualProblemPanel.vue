@@ -64,7 +64,7 @@ const places = (item: PresentedManualProblem, status: ManualProblemStatus) => it
 <template>
   <details
     class="rounded-lg border border-gray-200 bg-slate-50 p-4 text-sm"
-    :open="report.manualProblems.length > 0 || pending || undefined"
+    :open="pending || undefined"
     data-manual-problems
   >
     <summary class="cursor-pointer text-base font-semibold">

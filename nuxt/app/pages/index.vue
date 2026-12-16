@@ -14,11 +14,25 @@ import { MAX_MANUAL_PROBLEMS, normalizeManualProblems } from '~~/shared/utils/ma
 import { normalizeAssessments } from '~~/shared/utils/manualAssessments'
 import { groupedReport } from '~~/app/utils/groupedReport'
 import { MAX_REPORT_HISTORY, MAX_ASSESSMENT_HISTORY } from '~~/shared/utils/savedEvaluation'
+import { EVALUATION_STEPS } from '~~/app/utils/evaluationSteps'
+import type { EvaluationStep } from '~~/app/utils/evaluationSteps'
 import { ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 
 const { isLoading, loadingStep, results, error, partialFailures, checkAccessibility, applyGroupingDecision, isGrouping, groupingError, setResults, resetTest } = useAccessibilityCheck()
 const { url, selectedTools, selectedRunners, wcagLevel, handleFormSubmit, exportReport, handlePDFGeneration } = useAccessibilityForm()
 const mode = ref('quick')
+// A full evaluation is shown one step at a time. Hidden steps keep their drafts.
+const step = ref<EvaluationStep>('plan')
+const reviewView = ref<'findings' | 'criteria'>('findings')
+const reportView = ref<'preview' | 'notes' | 'details'>('preview')
+const stepHeading = ref<HTMLElement | null>(null)
+const goTo = async (value: EvaluationStep) => {
+  step.value = value
+  await nextTick()
+  stepHeading.value?.focus()
+}
+const inStep = (value: EvaluationStep) => mode.value === 'evaluation' && step.value === value
+const nextStep = computed(() => EVALUATION_STEPS[EVALUATION_STEPS.indexOf(step.value) + 1])
 const { scanHistory, detachBatch, currentRunIds, batchJob, batchReport, batchError, batchMatches, startBatch, retryBatch, refreshBatch, drawSamples, evaluation, scans, busySampleId, busy: evaluationBusy, error: evaluationError, sampleErrors, currentScan, scanSample, buildReport } = useEvaluation()
 const assessments = ref<ManualAssessment[]>([])
 const assessmentHistory = ref<ManualAssessment[]>([])
@@ -54,6 +68,9 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   mode.value = 'evaluation'
   resetTest()
   if (value.report) setResults(value.report)
+  reviewView.value = 'findings'
+  reportView.value = 'preview'
+  void goTo(value.report ? 'review' : 'samples')
 }, () => {
   detachBatch()
   evaluation.value = newEvaluation()
@@ -73,6 +90,9 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
   manualPending.value = false
   workspaceError.value = null
   resetTest()
+  reviewView.value = 'findings'
+  reportView.value = 'preview'
+  void goTo('plan')
 })
 // Closing or reloading the tab must not silently discard work that was never saved.
 const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
@@ -188,10 +208,29 @@ const reportOutdated = computed(() => {
   } catch { return true }
 })
 const inspected = ref<{ findingId: string } | null>(null)
+// The finding itself takes the focus, so its step must be visible first.
+const inspectFinding = async (findingId: string) => {
+  step.value = 'review'
+  reviewView.value = 'findings'
+  await nextTick()
+  inspected.value = { findingId }
+}
+const scanSettings = computed(() => [selectedTools.value.includes('axe') ? 'Axe-core' : '', selectedTools.value.includes('pa11y') ? 'Pa11y (' + selectedRunners.value.map(runner => runner === 'htmlcs' ? 'HTML CodeSniffer' : 'Axe-core').join(', ') + ')' : ''].filter(Boolean).join(', ') || '—')
+const stepHints = computed(() => {
+  const statuses = Object.values(sampleStatuses.value)
+  const count = statuses.filter(status => ['scanned', 'scanned_clean'].includes(status)).length
+  return {
+    samples: statuses.some(status => ['scanning', 'queued'].includes(status)) ? $t('step_scanning') : evaluation.value.samples.some(sample => sample.url) ? $t('step_scanned', { count, total: statuses.length }) : '',
+    review: manualPending.value || findingPending.value ? $t('step_draft') : '',
+    report: reviewPending.value ? $t('step_draft') : reportOutdated.value ? $t('step_outdated') : '',
+  }
+})
 const buildEvaluationReport = async () => {
   if (!historyReady()) return
   const report = await buildReport(selectedTools.value, selectedRunners.value, evaluationReport.value ? readonly(evaluationReport.value) : null)
-  if (report) publishEvaluationReport(report)
+  if (!report) return
+  publishEvaluationReport(report)
+  if (step.value === 'samples') await goTo('review')
 }
 watch(mode, (value) => {
   resetTest()
@@ -211,6 +250,7 @@ watch(() => batchJob.value?.id, () => {
   selectedTools.value = [...batchJob.value.tools]
   selectedRunners.value = [...batchJob.value.runners]
   mode.value = 'evaluation'
+  step.value = 'samples'
 })
 useHead({
   title: () => $t('page_title'),
@@ -258,7 +298,7 @@ provide('selectError', selectError)
   <div class="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50">
     <header class="bg-white/80 backdrop-blur-md border-b border-gray-200 sticky top-0 z-50">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div class="flex items-center justify-between py-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 py-4">
           <div class="flex items-center space-x-3">
             <div class="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
               <span class="text-white font-bold text-lg">W</span>
@@ -298,6 +338,7 @@ provide('selectError', selectError)
       </fieldset>
       <EvaluationSavedProgress
         v-if="mode === 'evaluation'"
+        :name="evaluation.name"
         :entries="saved.entries.value"
         :bytes="saved.bytes.value"
         :busy="evaluationBusy || isGrouping || saved.busy.value"
@@ -326,39 +367,116 @@ provide('selectError', selectError)
       >
         {{ workspaceError }}
       </p>
-      <EvaluationJobProgress
-        v-if="mode === 'evaluation' && (batchJob || batchError)"
-        :job="batchJob"
-        :error="explain(batchError)"
-        :busy="evaluationBusy || isGrouping"
-        @retry="retryBatch"
-        @refresh="refreshBatch"
-      />
-      <EvaluationSampleEditor
-        v-if="mode === 'evaluation'"
-        v-model="evaluation"
-        :busy="evaluationBusy || isGrouping || saved.busy.value || pendingEdits"
-        :busy-sample-id="busySampleId"
-        :statuses="sampleStatuses"
-        :sample-errors="shownSampleErrors"
-        :error="evaluationError"
-        :can-build="canBuildEvaluation"
-        @scan="startSampleScan"
-        @build="buildEvaluationReport"
-        @batch="startEvaluationBatch"
-        @draw="drawSamples"
-      >
-        <FormToolSelector
-          v-model="selectedTools"
-          :selected-runners="selectedRunners"
-          :disabled="evaluationBusy || isGrouping"
-          @update:selected-runners="selectedRunners = $event"
+      <template v-if="mode === 'evaluation'">
+        <EvaluationStepNav
+          v-model="step"
+          :hints="stepHints"
         />
-        <FormWcagLevelSelector
-          v-model="evaluation.targetStandard"
-          :disabled="evaluationBusy || isGrouping"
+        <div class="mb-5">
+          <h2
+            ref="stepHeading"
+            tabindex="-1"
+            class="scroll-mt-28 text-2xl font-bold text-gray-900"
+            data-step-heading
+          >
+            {{ $t('step_' + step) }}
+          </h2>
+          <p class="mt-1 text-gray-700">
+            {{ $t('step_help_' + step) }}
+          </p>
+        </div>
+        <EvaluationPlanEditor
+          v-show="step === 'plan'"
+          v-model="evaluation"
+          :busy="evaluationBusy || isGrouping || saved.busy.value || pendingEdits"
+        >
+          <FormWcagLevelSelector
+            v-model="evaluation.targetStandard"
+            :disabled="evaluationBusy || isGrouping"
+          />
+        </EvaluationPlanEditor>
+        <EvaluationJobProgress
+          v-if="batchJob || batchError"
+          v-show="step === 'samples'"
+          :job="batchJob"
+          :error="explain(batchError)"
+          :busy="evaluationBusy || isGrouping"
+          @retry="retryBatch"
+          @refresh="refreshBatch"
         />
-      </EvaluationSampleEditor>
+        <EvaluationSampleEditor
+          v-show="step === 'samples'"
+          :key="evaluation.id"
+          v-model="evaluation"
+          :busy="evaluationBusy || isGrouping || saved.busy.value || pendingEdits"
+          :busy-sample-id="busySampleId"
+          :statuses="sampleStatuses"
+          :sample-errors="shownSampleErrors"
+          :error="evaluationError"
+          :can-build="canBuildEvaluation"
+          :settings="scanSettings"
+          @scan="startSampleScan"
+          @build="buildEvaluationReport"
+          @batch="startEvaluationBatch"
+          @draw="drawSamples"
+        >
+          <FormToolSelector
+            v-model="selectedTools"
+            :selected-runners="selectedRunners"
+            :disabled="evaluationBusy || isGrouping"
+            @update:selected-runners="selectedRunners = $event"
+          />
+        </EvaluationSampleEditor>
+        <div
+          v-if="reportOutdated && ['review', 'report'].includes(step)"
+          class="mb-5 space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+          data-report-outdated
+        >
+          <p>{{ $t('report_outdated') }}</p>
+          <button
+            type="button"
+            :disabled="!canBuildEvaluation || evaluationBusy || isGrouping || saved.busy.value || pendingEdits"
+            class="rounded border border-amber-800 bg-white px-3 py-2 font-medium disabled:opacity-50"
+            data-update-report
+            @click="buildEvaluationReport"
+          >
+            {{ $t('step_update_report') }}
+          </button>
+          <p
+            v-if="evaluationError"
+            role="alert"
+            class="text-red-800"
+          >
+            {{ evaluationError }}
+          </p>
+        </div>
+        <EvaluationViewSwitch
+          v-if="step === 'review'"
+          v-model="reviewView"
+          :views="['findings', 'criteria'] as const"
+          :label="$t('step_review')"
+        />
+        <EvaluationViewSwitch
+          v-if="step === 'report'"
+          v-model="reportView"
+          :views="['preview', 'notes', 'details'] as const"
+          :label="$t('step_report')"
+        />
+        <div
+          v-if="!results && (step === 'review' && reviewView === 'findings' || step === 'report' && reportView !== 'notes')"
+          class="space-y-3 rounded-xl border border-gray-200 bg-white p-6"
+          data-no-results
+        >
+          <p>{{ $t('step_no_results') }}</p>
+          <button
+            type="button"
+            class="rounded border border-gray-400 px-4 py-2 text-sm"
+            @click="goTo('samples')"
+          >
+            {{ $t('step_go', { step: $t('step_samples') }) }}
+          </button>
+        </div>
+      </template>
       <FormAccessibilityCheck
         v-else
         v-model:url="url"
@@ -371,6 +489,7 @@ provide('selectError', selectError)
 
       <EvaluationAssessmentEditor
         v-if="mode === 'evaluation'"
+        v-show="step === 'review' && reviewView === 'criteria'"
         :key="evaluation.id"
         v-model="assessments"
         :evaluation="evaluation"
@@ -381,7 +500,7 @@ provide('selectError', selectError)
         @pending="manualPending = $event"
       />
       <p
-        v-if="assessmentHistory.length >= MAX_ASSESSMENT_HISTORY"
+        v-if="inStep('review') && assessmentHistory.length >= MAX_ASSESSMENT_HISTORY"
         class="mt-3 text-sm text-amber-800"
       >
         {{ $t('manual_history_full') }}
@@ -389,6 +508,7 @@ provide('selectError', selectError)
 
       <EvaluationReportingEditor
         v-if="mode === 'evaluation'"
+        v-show="step === 'report' && reportView === 'notes'"
         :key="evaluation.id"
         v-model="reporting"
         :report="assessmentReport"
@@ -405,7 +525,7 @@ provide('selectError', selectError)
       <!-- Results Section -->
       <div
         v-if="results && !isLoading"
-        class="mt-8"
+        :class="{ 'mt-8': mode === 'quick' }"
       >
         <div
           v-if="partialFailures && !results.evidence.evaluation"
@@ -421,19 +541,34 @@ provide('selectError', selectError)
             {{ partialFailures }}
           </p>
         </div>
+        <ExportReportSection
+          v-if="mode === 'evaluation'"
+          v-show="step === 'report' && reportView === 'preview'"
+          class="mb-6"
+          :busy="exportBusy"
+          :error="exportError"
+          :done="exportDone"
+          @export="onExportReport"
+          @generate-pdf="onPDFGeneration"
+        />
         <ReportWorkingReport
-          v-if="results.evidence.evaluation && results.evidence.grouping"
+          v-if="results.evidence.evaluation && results.evidence.grouping && inStep('report') && reportView === 'preview'"
           :results="results"
-          :outdated="reportOutdated"
-          @inspect="inspected = { findingId: $event }"
+          @inspect="inspectFinding"
         />
         <EvaluationReportScope
-          v-if="results.evidence.evaluation"
+          v-if="results.evidence.evaluation && inStep('report') && reportView === 'details'"
           :results="results"
         />
-        <ReportAccessibilitySummary :results="results" />
+        <ReportAccessibilitySummary
+          v-if="mode === 'quick' || inStep('report') && reportView === 'details'"
+          :results="results"
+        />
 
-        <div class="space-y-8">
+        <div
+          v-show="mode === 'quick' || step === 'review' && reviewView === 'findings'"
+          class="space-y-8"
+        >
           <div class="bg-white rounded-xl shadow-sm border border-gray-200">
             <div class="px-6 py-4 border-b border-gray-200">
               <h3 class="text-lg font-semibold text-gray-900 flex items-center">
@@ -470,6 +605,7 @@ provide('selectError', selectError)
           </div>
 
           <ExportReportSection
+            v-if="mode === 'quick'"
             :busy="exportBusy"
             :error="exportError"
             :done="exportDone"
@@ -478,6 +614,16 @@ provide('selectError', selectError)
           />
         </div>
       </div>
+
+      <button
+        v-if="mode === 'evaluation' && nextStep"
+        type="button"
+        class="mt-6 rounded bg-indigo-700 px-5 py-3 font-semibold text-white"
+        data-next-step
+        @click="goTo(nextStep)"
+      >
+        {{ $t('step_next', { step: $t('step_' + nextStep) }) }}
+      </button>
 
       <!-- Error Message -->
       <div

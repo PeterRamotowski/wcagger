@@ -4,7 +4,7 @@ import type { AccessibilityCheckResults } from '~~/shared/types/accessibility'
 import { groupedReport } from '~~/app/utils/groupedReport'
 import { renderWorkingReport } from '~~/shared/utils/workingReportHtml'
 
-const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults>, outdated: boolean }>()
+const props = defineProps<{ results: DeepReadonly<AccessibilityCheckResults> }>()
 const emit = defineEmits<{ inspect: [findingId: string] }>()
 const render = (translate: (key: string, values: Record<string, string | number>) => string, locale: string) => renderWorkingReport(groupedReport(props.results), { translate: (key, values) => translate(key, values ?? {}), locale, level: 2, interactive: true })
 const onClick = (event: MouseEvent) => {
@@ -18,13 +18,6 @@ const onClick = (event: MouseEvent) => {
     class="mb-6 rounded-xl border border-indigo-200 bg-white p-4 md:p-6"
     data-working-report
   >
-    <p
-      v-if="outdated"
-      class="mb-4 rounded bg-amber-50 p-3 text-sm font-medium text-amber-950"
-      data-report-outdated
-    >
-      {{ $t('report_outdated') }}
-    </p>
     <!-- The renderer escapes all captured text, and the PDF uses the same output. -->
     <!-- eslint-disable vue/no-v-html -->
     <div

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
 import { mount } from '@vue/test-utils'
 import PlanningEditor from '../app/components/Evaluation/PlanningEditor.vue'
+import PlanEditor from '../app/components/Evaluation/PlanEditor.vue'
 import SampleEditor from '../app/components/Evaluation/SampleEditor.vue'
 import { useEvaluation } from '../app/composables/useEvaluation'
 import { newEvaluation, newEvaluationSample, newRecordId } from '../shared/utils/evaluation'
@@ -63,13 +64,16 @@ describe('scope and sampling editor', () => {
     value.sampling!.source = 'Sitemap'
     value.sampling!.candidates = [{ id: newRecordId(), url: 'https://example.com/random', name: '', stateDescription: 'Initial page state', preparation: 'initial-page' }]
     const selected = selectRandomSamples(value, () => 0)
-    const wrapper = mount(SampleEditor, { props: { modelValue: selected, busy: false, busySampleId: null, statuses: {}, sampleErrors: {}, error: null, canBuild: false }, global: { stubs: { EvaluationPlanningEditor: true, EvaluationProcessEditor: true }, mocks: { $t: t } } })
+    const wrapper = mount(SampleEditor, { props: { modelValue: selected, busy: false, busySampleId: null, statuses: {}, sampleErrors: {}, error: null, canBuild: false, settings: '' }, global: { stubs: { EvaluationPlanningEditor: true, EvaluationProcessEditor: true }, mocks: { $t: t } } })
     const row = wrapper.findAll('[data-sample-id]')[1]!
+    await row.get('[data-edit-sample]').trigger('click')
     expect(row.find('input[type=url]').attributes('disabled')).toBeDefined()
     expect(row.findAll('textarea').at(-1)!.attributes('disabled')).toBeDefined()
-    const description = wrapper.findAll('label').find(label => label.text().startsWith('Scope description'))!.find('textarea')
+    const plan = mount(PlanEditor, { props: { modelValue: selected, busy: false }, global: { stubs: { EvaluationPlanningEditor: true }, mocks: { $t: t } } })
+    const description = plan.findAll('label').find(label => label.text().startsWith('Scope description'))!.find('textarea')
     await description.setValue('New scope description')
-    const next = wrapper.emitted('update:modelValue')![0]![0] as Evaluation
+    const next = plan.emitted('update:modelValue')![0]![0] as Evaluation
+    plan.unmount()
     expect(next.scope).toMatchObject({ productName: 'Retain this identity', description: 'New scope description' })
     wrapper.unmount()
   })

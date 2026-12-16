@@ -90,7 +90,7 @@ const toggleLink = (ids: string[], checked: boolean) => {
         v-for="sample in evaluation.samples"
         :key="sample.id"
         :value="sample.id"
-      >{{ sample.name || sample.url || $t('planning_unnamed') }} · {{ sample.state.description }}</option></select></label>
+      >{{ sample.name || sample.url || $t('sample_unnamed') }} · {{ sample.state.description }}</option></select></label>
       <label class="block text-sm font-medium">{{ $t('manual_criterion') }}<select
         v-model="criterionId"
         :disabled="pending"
@@ -124,7 +124,7 @@ const toggleLink = (ids: string[], checked: boolean) => {
         :value="outcome"
       >{{ $t('manual_outcome_' + outcome) }}</option></select></label>
       <label
-        v-for="key in ['reviewer', 'environment', 'justification', 'supportingEvidence', 'reconciliation', 'notes'] as const"
+        v-for="key in ['justification', 'reviewer', 'environment'] as const"
         :key="key"
         class="block text-sm font-medium"
       >{{ $t('manual_' + key) }}<textarea
@@ -146,34 +146,54 @@ const toggleLink = (ids: string[], checked: boolean) => {
           :value="method"
         >{{ $t('manual_method_' + method) }}</label>
       </fieldset>
-      <fieldset class="space-y-2">
-        <legend class="text-sm font-medium">
-          {{ $t('manual_links') }}
-        </legend><p class="text-sm text-gray-600">
-          {{ $t('manual_links_help') }}
-        </p><label
-          v-for="finding in links"
-          :key="finding.id"
-          class="flex items-start gap-2 text-sm"
-        ><input
-          type="checkbox"
-          :checked="finding.observations.every(id => form.observationIds.includes(id))"
-          @change="toggleLink(finding.observations, ($event.target as HTMLInputElement).checked)"
-        >{{ finding.title }}</label><p
-          v-if="!links.length"
-          class="text-sm"
-        >
-          {{ $t('manual_no_links') }}
-        </p><p class="text-sm">
-          {{ $t('manual_link_count', { count: form.observationIds.length }) }}
-        </p><button
-          type="button"
-          class="rounded border px-3 py-2 text-sm"
-          @click="form.observationIds = []"
-        >
-          {{ $t('manual_clear_links') }}
-        </button>
-      </fieldset>
+      <details
+        class="rounded border border-gray-200 p-3"
+        :open="!!(existing && (existing.supportingEvidence || existing.reconciliation || existing.notes || existing.observationIds.length)) || undefined"
+      >
+        <summary class="cursor-pointer text-sm font-medium">
+          {{ $t('optional_details') }}
+        </summary>
+        <div class="mt-3 space-y-4">
+          <label
+            v-for="key in ['supportingEvidence', 'reconciliation', 'notes'] as const"
+            :key="key"
+            class="block text-sm font-medium"
+          >{{ $t('manual_' + key) }}<textarea
+            v-model="form[key]"
+            :maxlength="key === 'reviewer' ? 200 : key === 'environment' ? 2000 : 5000"
+            rows="2"
+            class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+          /></label>
+          <fieldset class="space-y-2">
+            <legend class="text-sm font-medium">
+              {{ $t('manual_links') }}
+            </legend><p class="text-sm text-gray-600">
+              {{ $t('manual_links_help') }}
+            </p><label
+              v-for="finding in links"
+              :key="finding.id"
+              class="flex items-start gap-2 text-sm"
+            ><input
+              type="checkbox"
+              :checked="finding.observations.every(id => form.observationIds.includes(id))"
+              @change="toggleLink(finding.observations, ($event.target as HTMLInputElement).checked)"
+            >{{ finding.title }}</label><p
+              v-if="!links.length"
+              class="text-sm"
+            >
+              {{ $t('manual_no_links') }}
+            </p><p class="text-sm">
+              {{ $t('manual_link_count', { count: form.observationIds.length }) }}
+            </p><button
+              type="button"
+              class="rounded border px-3 py-2 text-sm"
+              @click="form.observationIds = []"
+            >
+              {{ $t('manual_clear_links') }}
+            </button>
+          </fieldset>
+        </div>
+      </details>
       <p
         v-if="error"
         role="alert"

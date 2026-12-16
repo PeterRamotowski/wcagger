@@ -40,10 +40,10 @@ const createSample = (process: EvaluationProcess, path: ProcessPath, step: Proce
 
 <template>
   <details
-    class="min-w-0 rounded border border-gray-200 p-3"
+    class="min-w-0 rounded-lg border border-gray-200 p-4"
     data-process-editor
   >
-    <summary class="cursor-pointer font-medium">
+    <summary class="cursor-pointer font-semibold">
       {{ $t('process_title') }}
     </summary>
     <div class="mt-4 space-y-4 [overflow-wrap:anywhere]">

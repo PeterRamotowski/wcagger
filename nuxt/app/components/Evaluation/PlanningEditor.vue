@@ -6,7 +6,8 @@ import type { Evaluation, EvaluationScope, InventoryEntry, SamplingCandidate, Sa
 import { newRecordId, parseBulkUrls, parseTypeTags, validSampleUrl } from '~~/shared/utils/evaluation'
 import { INVENTORY_KINDS, MAX_CANDIDATES, MAX_DRAWS, newSamplingPlan, samplingCoverage } from '~~/shared/utils/sampling'
 
-const props = defineProps<{ modelValue: Evaluation, busy: boolean }>()
+// The plan step shows the scope and inventory; the samples step shows the sampling plan.
+const props = defineProps<{ modelValue: Evaluation, busy: boolean, part?: 'scope' | 'sampling' }>()
 const emit = defineEmits<{ 'update:modelValue': [value: Evaluation], 'draw': [] }>()
 const bulk = ref('')
 const invalidPool = ref(false)
@@ -37,7 +38,10 @@ const value = (event: Event) => (event.target as HTMLInputElement).value
     class="space-y-5"
     data-planning-editor
   >
-    <details class="rounded-lg border border-gray-200 p-4">
+    <details
+      v-if="part !== 'sampling'"
+      class="rounded-lg border border-gray-200 p-4"
+    >
       <summary class="cursor-pointer font-semibold">
         {{ $t('planning_scope') }}
       </summary>
@@ -85,7 +89,10 @@ const value = (event: Event) => (event.target as HTMLInputElement).value
         {{ $t('planning_baseline_help') }}
       </p>
     </details>
-    <details class="rounded-lg border border-gray-200 p-4">
+    <details
+      v-if="part !== 'sampling'"
+      class="rounded-lg border border-gray-200 p-4"
+    >
       <summary class="cursor-pointer font-semibold">
         {{ $t('planning_inventory') }} ({{ inventory.length }})
       </summary>
@@ -143,7 +150,10 @@ const value = (event: Event) => (event.target as HTMLInputElement).value
         {{ $t('planning_add_inventory') }}
       </button>
     </details>
-    <details class="rounded-lg border border-gray-200 p-4">
+    <details
+      v-if="part !== 'scope'"
+      class="rounded-lg border border-gray-200 p-4"
+    >
       <summary class="cursor-pointer font-semibold">
         {{ $t('planning_sampling') }}
       </summary>

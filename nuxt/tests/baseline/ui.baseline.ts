@@ -64,7 +64,7 @@ async function perform(page: Page, action: () => Promise<unknown>) {
   return { outcome, ms, longestTaskMs: longest }
 }
 const importFile = async (page: Page, file: string) => perform(page, async () => ((await page.$(panel + ' input[type=file]')) as ElementHandle<HTMLInputElement>).uploadFile(file))
-const button = (page: Page, position: number) => perform(page, () => page.$$eval(panel + ' fieldset button', (items, index) => (items[index] as HTMLButtonElement).click(), position))
+const button = (page: Page, name: string) => perform(page, () => page.$eval(panel + ' [data-' + name + ']', item => (item as HTMLButtonElement).click()))
 
 // The filter brings the reviewed finding into view wherever the queue has moved it.
 async function findingStatus(page: Page, id: string): Promise<string | null> {
@@ -131,14 +131,14 @@ it.each([
     return Math.round(performance.now() - start)
   })
   expect(await findingStatus(page, reviewed)).toContain('Unresolved concern')
-  row.save = await button(page, 0)
+  row.save = await button(page, 'save')
   // The application's own backup is the only complete recovery file it offers.
   const downloads = mkdtempSync(join(directory, 'download-'))
   const session = await page.createCDPSession()
   await session.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, browserContextId: page.browserContext().id })
   // A backup finishes with the download; its status text can replace the previous one in place.
   const started = performance.now()
-  await page.$$eval(panel + ' fieldset button', items => (items[1] as HTMLButtonElement).click())
+  await page.$eval(panel + ' [data-backup]', item => (item as HTMLButtonElement).click())
   await expect.poll(() => readdirSync(downloads).filter(name => name.endsWith('.json')).length, { timeout: 60000, interval: 50 }).toBe(1)
   row.backupMs = Math.round(performance.now() - started)
   const backup = join(downloads, readdirSync(downloads).find(name => name.endsWith('.json'))!)

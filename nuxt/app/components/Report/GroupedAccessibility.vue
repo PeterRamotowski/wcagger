@@ -33,6 +33,8 @@ const priority = ref('')
 const method = ref('')
 const selected = ref<string[]>([])
 const only = ref<string | null>(null)
+// Filters in the closed part still apply, so say how many are set.
+const moreFilters = computed(() => [outcome, source, issueType, evidence, priority, method].filter(item => item.value).length)
 const findings = computed(() => only.value ? report.value.findings.filter(item => item.id === only.value) : filterReportFindings(report.value.findings, { outcome: outcome.value, source: source.value, criterion: criterion.value, issueType: issueType.value, evidence: evidence.value, review: reviewStatus.value, sample: sample.value, priority: priority.value, method: method.value }))
 const issueTypes = computed(() => [...new Set(report.value.findings.map(item => item.issueType))].sort())
 const sources = computed(() => [...new Set(report.value.findings.flatMap(item => item.sources))].sort())
@@ -137,54 +139,6 @@ watch(() => props.results.evidence.grouping, () => {
         v-if="report.evaluation"
         value="queue"
       >{{ $t('queue_title') }}</option><option value="findings">{{ $t('group_by_problem') }}</option><option value="elements">{{ $t('group_by_element') }}</option><option value="pages">{{ $t('group_by_page') }}</option></select></label>
-      <label class="text-sm font-medium">{{ $t('group_outcome') }}<select
-        v-model="outcome"
-        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-      ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in ['violation', 'incomplete', 'warning', 'notice', 'unknown']"
-        :key="value"
-        :value="value"
-      >{{ $t('group_outcome_' + value) }}</option></select></label>
-      <label class="text-sm font-medium">{{ $t('group_source') }}<select
-        v-model="source"
-        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-      ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in sources"
-        :key="value"
-      >{{ value }}</option></select></label>
-      <label class="text-sm font-medium">{{ $t('group_criterion') }}<select
-        v-model="criterion"
-        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-      ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in criteria"
-        :key="value"
-      >{{ value }}</option></select></label>
-      <label class="text-sm font-medium">{{ $t('group_issue_type') }}<select
-        v-model="issueType"
-        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-      ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in issueTypes"
-        :key="value"
-      >{{ value }}</option></select></label>
-      <label class="text-sm font-medium">{{ $t('finding_evidence') }}<select
-        v-model="evidence"
-        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-      ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in EVIDENCE_KINDS"
-        :key="value"
-        :value="value"
-      >{{ $t('finding_evidence_' + value) }}</option></select></label>
-      <label
-        v-if="report.evaluation"
-        class="text-sm font-medium"
-      >{{ $t('finding_review') }}<select
-        v-model="reviewStatus"
-        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-      ><option value="">{{ $t('group_all') }}</option><option
-        v-for="value in REVIEW_COUNTS.filter(item => item !== 'retest')"
-        :key="value"
-        :value="value"
-      >{{ $t('count_review_' + value) }}</option></select></label>
       <label
         v-if="sampleOptions.length > 1"
         class="text-sm font-medium"
@@ -196,24 +150,82 @@ watch(() => props.results.evidence.grouping, () => {
         :key="option.value"
         :value="option.value"
       >{{ option.label }}</option></select></label>
-      <template v-if="report.evaluation">
-        <label class="text-sm font-medium">{{ $t('finding_priority') }}<select
-          v-model="priority"
-          class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-        ><option value="">{{ $t('group_all') }}</option><option
-          v-for="value in [...REVIEW_LEVELS, 'none']"
-          :key="value"
-          :value="value"
-        >{{ $t('finding_level_' + value) }}</option></select></label>
-        <label class="text-sm font-medium">{{ $t('queue_method') }}<select
-          v-model="method"
-          class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
-        ><option value="">{{ $t('group_all') }}</option><option
-          v-for="value in ASSESSMENT_METHODS"
-          :key="value"
-          :value="value"
-        >{{ $t('manual_method_' + value) }}</option></select></label>
-      </template>
+      <label class="text-sm font-medium">{{ $t('group_criterion') }}<select
+        v-model="criterion"
+        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+      ><option value="">{{ $t('group_all') }}</option><option
+        v-for="value in criteria"
+        :key="value"
+      >{{ value }}</option></select></label>
+      <label
+        v-if="report.evaluation"
+        class="text-sm font-medium"
+      >{{ $t('finding_review') }}<select
+        v-model="reviewStatus"
+        class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+      ><option value="">{{ $t('group_all') }}</option><option
+        v-for="value in REVIEW_COUNTS.filter(item => item !== 'retest')"
+        :key="value"
+        :value="value"
+      >{{ $t('count_review_' + value) }}</option></select></label>
+      <details
+        class="min-w-0 sm:col-span-2 lg:col-span-4"
+        data-more-filters
+      >
+        <summary class="cursor-pointer text-sm font-medium">
+          {{ $t('finding_more_filters') }}<span v-if="moreFilters"> ({{ moreFilters }})</span>
+        </summary>
+        <div class="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label class="text-sm font-medium">{{ $t('group_outcome') }}<select
+            v-model="outcome"
+            class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+          ><option value="">{{ $t('group_all') }}</option><option
+            v-for="value in ['violation', 'incomplete', 'warning', 'notice', 'unknown']"
+            :key="value"
+            :value="value"
+          >{{ $t('group_outcome_' + value) }}</option></select></label>
+          <label class="text-sm font-medium">{{ $t('group_source') }}<select
+            v-model="source"
+            class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+          ><option value="">{{ $t('group_all') }}</option><option
+            v-for="value in sources"
+            :key="value"
+          >{{ value }}</option></select></label>
+          <label class="text-sm font-medium">{{ $t('group_issue_type') }}<select
+            v-model="issueType"
+            class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+          ><option value="">{{ $t('group_all') }}</option><option
+            v-for="value in issueTypes"
+            :key="value"
+          >{{ value }}</option></select></label>
+          <label class="text-sm font-medium">{{ $t('finding_evidence') }}<select
+            v-model="evidence"
+            class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+          ><option value="">{{ $t('group_all') }}</option><option
+            v-for="value in EVIDENCE_KINDS"
+            :key="value"
+            :value="value"
+          >{{ $t('finding_evidence_' + value) }}</option></select></label>
+          <template v-if="report.evaluation">
+            <label class="text-sm font-medium">{{ $t('finding_priority') }}<select
+              v-model="priority"
+              class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+            ><option value="">{{ $t('group_all') }}</option><option
+              v-for="value in [...REVIEW_LEVELS, 'none']"
+              :key="value"
+              :value="value"
+            >{{ $t('finding_level_' + value) }}</option></select></label>
+            <label class="text-sm font-medium">{{ $t('queue_method') }}<select
+              v-model="method"
+              class="mt-1 block w-full rounded border border-gray-300 px-3 py-2"
+            ><option value="">{{ $t('group_all') }}</option><option
+              v-for="value in ASSESSMENT_METHODS"
+              :key="value"
+              :value="value"
+            >{{ $t('manual_method_' + value) }}</option></select></label>
+          </template>
+        </div>
+      </details>
     </fieldset>
     <p
       v-if="drafts.length"

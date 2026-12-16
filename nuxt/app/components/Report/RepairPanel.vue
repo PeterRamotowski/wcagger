@@ -52,7 +52,7 @@ const record = (withdrawn = false) => {
 <template>
   <details
     class="rounded-lg border border-gray-200 bg-slate-50 p-4 text-sm"
-    :open="report.repairs.length > 0 || pending || undefined"
+    :open="pending || undefined"
     data-repairs
   >
     <summary class="cursor-pointer text-base font-semibold">
