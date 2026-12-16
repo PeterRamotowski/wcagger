@@ -28,7 +28,7 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + rows.map(([label, row]) => '<tr><th>' + t(label) + '</th>' + columns.map(key => '<td class="number">' + row[key] + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
   const pairs = report.counts.criteria
   const list = (title: string, rows: [string, number][]) => '<h3>' + t(title) + '</h3><table><tbody>' + rows.map(([label, count]) => '<tr><th>' + t(label) + '</th><td class="number">' + count + '</td></tr>').join('') + '</tbody></table>'
-  const fill = (key: string, values: Record<string, number>) => Object.entries(values).reduce((text, [name, value]) => text.replace('{' + name + '}', String(value)), t(key))
+  const fill = (key: string, values: Record<string, string | number>) => Object.entries(values).reduce((text, [name, value]) => text.replace('{' + name + '}', () => e(value)), t(key))
   const counts = '<h2>' + t('count_title') + '</h2>'
     + (report.evaluation ? table('reviews', REVIEW_COUNTS.map(key => ['count_review_' + key, report.counts.reviews[key]])) + '<p>' + fill('count_manual_problems', { confirmed: report.counts.manualProblems.confirmed.problems, unresolved: report.counts.manualProblems.unresolved.problems, fixed: report.counts.manualProblems.fixed.problems }) + '</p>' : '')
     + table('tools', EVIDENCE_KINDS.map(key => ['finding_evidence_' + key, report.counts.evidence[key]]))
@@ -79,7 +79,10 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + '<p>' + t('manual_methods') + ': ' + (review.methods.map(method => t('manual_method_' + method)).join(', ') || '—') + (review.browserOnly ? ' | ' + t('finding_browser_only') : '') + '</p>'
     + '<p>' + t('manual_environment') + ': ' + e(review.environment || '—') + '</p>'
     + (['priority', 'confidence'] as const).map(key => review[key] ? '<p>' + t('finding_' + key) + ': ' + t('finding_level_' + review[key]) + '</p>' : '').join('') + '</div>').join('')
-  const configuration = report.runs.map(run => '<div class="observation"><h3>' + e(run.tool) + ' / ' + e(run.engine) + ' ' + e(run.engineVersion) + ' | ' + e(run.standard) + '</h3><p>' + e(run.startedAt) + ' - ' + e(run.completedAt) + '</p><pre>' + e(JSON.stringify(run.configuration, null, 2)) + '</pre></div>').join('')
+  const configuration = report.runs.map(run => '<div class="observation"><h3>' + e(run.tool) + ' / ' + e(run.engine) + ' ' + (run.engineVersion ? e(run.engineVersion) : '(' + t('report_version_unknown') + ')') + ' | ' + e(run.standard) + '</h3><p>' + e(run.startedAt) + ' - ' + e(run.completedAt) + '</p><pre>' + e(JSON.stringify(run.configuration, null, 2)) + '</pre></div>').join('')
+  const { problemsOnly, unknownVersion } = report.engineLimits
+  const limits = (problemsOnly.length ? '<p class="note">' + fill('report_limit_problems_only', { engines: problemsOnly.join(', ') }) + '</p>' : '')
+    + (unknownVersion.runs ? '<p class="note">' + fill('report_limit_version', { engines: unknownVersion.engines.join(', '), count: unknownVersion.runs }) + '</p>' : '')
   const evaluation = report.evaluation
   const inventory = evaluation
     ? '<h2>' + t('eval_sample_inventory') + '</h2><h3>' + e(evaluation.name) + '</h3><p>' + e(evaluation.scope.description) + '</p><p>' + t('eval_scan_coverage').replace('{scanned}', String(evaluation.scannedSampleIds.length)).replace('{total}', String(evaluation.samples.length)) + '</p>'
@@ -111,5 +114,5 @@ export function generateGroupedReportHTML(event: H3Event, report: GroupedReport,
     + generateEvaluationReviewHTML(report, t, e, 'indexes')
     + (reviews ? '<h2>' + t('group_review_grouping') + '</h2>' + reviews : '')
     + (history ? '<h2>' + t('group_decision_history') + '</h2>' + history : '')
-    + '<h2>' + t('group_configuration') + '</h2><p>' + t('group_automated_passes') + ': ' + report.automatedChecks.passedObservations + ' | ' + t('group_inapplicable') + ': ' + report.automatedChecks.inapplicableObservations + '</p>' + configuration + '</body></html>'
+    + '<h2>' + t('group_configuration') + '</h2><p>' + t('group_automated_passes') + ': ' + report.automatedChecks.passedObservations + ' | ' + t('group_inapplicable') + ': ' + report.automatedChecks.inapplicableObservations + '</p>' + limits + configuration + '</body></html>'
 }

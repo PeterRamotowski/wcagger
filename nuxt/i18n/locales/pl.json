@@ -899,5 +899,8 @@
   "saved_menu": "Otwórz, utwórz kopię lub zacznij od nowa",
   "step_nothing_scanned": "Ten raport nie zawiera wyników narzędzi, ponieważ żadna strona nie została pomyślnie przeskanowana. To nie oznacza, że nie ma problemów. Przeskanuj próbki albo zapisz własne kontrole ręczne.",
   "queue_no_scans": "Brak wyników narzędzi: żadna strona nie została jeszcze pomyślnie przeskanowana.",
-  "skip_to_content": "Przejdź do głównej treści"
+  "skip_to_content": "Przejdź do głównej treści",
+  "report_version_unknown": "wersji nie zapisano",
+  "report_limit_problems_only": "{engines}: Pa11y zapisuje tylko problemy i otwarte pytania, a nie kontrole zaliczone lub niemające zastosowania. Jeśli nie zgłasza niczego dla danej reguły, nie oznacza to, że kontrola została zaliczona.",
+  "report_limit_version": "Starsze skany bez wersji silnika: {count} ({engines}). Nie można wykazać, która wersja dała te wyniki. Przeskanuj ponownie, aby zapisać wersję."
 }

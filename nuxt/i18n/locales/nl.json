@@ -899,5 +899,8 @@
   "saved_menu": "Openen, back-up maken of nieuw starten",
   "step_nothing_scanned": "Dit rapport bevat geen toolresultaten, omdat geen enkele pagina met succes is gescand. Dit betekent niet dat er geen problemen zijn. Scan de voorbeelden of leg uw eigen handmatige controles vast.",
   "queue_no_scans": "Nog geen toolresultaten: er is geen enkele pagina met succes gescand.",
-  "skip_to_content": "Naar de hoofdinhoud"
+  "skip_to_content": "Naar de hoofdinhoud",
+  "report_version_unknown": "versie niet vastgelegd",
+  "report_limit_problems_only": "{engines}: Pa11y legt alleen problemen en open vragen vast, niet de controles die zijn geslaagd of niet van toepassing waren. Als Pa11y niets over een regel meldt, betekent dat niet dat de controle is geslaagd.",
+  "report_limit_version": "Oudere scans zonder versie van de engine: {count} ({engines}). Het is niet aan te tonen welke versie deze resultaten heeft opgeleverd. Scan opnieuw om de versie vast te leggen."
 }

@@ -15,7 +15,7 @@ import { samplingCoverage, compareSamplingSets } from './sampling'
 import type { DeepReadonly } from 'vue'
 import type { AccessibilityCheckResults } from '../types/accessibility'
 import type { ElementReference, EngineRun, ScanObservation } from '../types/scanEvidence'
-import type { GroupedReport, ReportFinding, ReportGroup, ReportObservation } from '../types/report'
+import type { EngineLimits, GroupedReport, ReportFinding, ReportGroup, ReportObservation } from '../types/report'
 
 export function formatLocator(element?: DeepReadonly<ElementReference>): string {
   if (!element) return ''
@@ -27,6 +27,17 @@ export function formatLocator(element?: DeepReadonly<ElementReference>): string 
 
 export function formatSource(run: DeepReadonly<EngineRun>): string {
   return run.tool === 'axe' ? 'Axe' : 'Pa11y / ' + (run.engine === 'htmlcs' ? 'HTMLCS' : run.engine === 'axe' ? 'Axe' : run.runner ?? 'unknown')
+}
+
+// What the recorded scans cannot show, so that a missing result or version is never read as more than it is.
+export function engineLimits(runs: DeepReadonly<EngineRun[]>): EngineLimits {
+  const names = (items: DeepReadonly<EngineRun[]>) => [...new Set(items.map(formatSource))].sort()
+  const unversioned = runs.filter(run => !run.engineVersion)
+  return {
+    // Pa11y passes on what its engines report as problems or questions, never what passed or did not apply.
+    problemsOnly: names(runs.filter(run => run.tool === 'pa11y')),
+    unknownVersion: { engines: names(unversioned), runs: unversioned.length },
+  }
 }
 
 export function safeReportLink(value?: string): string | undefined {
@@ -134,7 +145,7 @@ export function buildGroupedReport(results: DeepReadonly<AccessibilityCheckResul
     planning: evidence.evaluation ? { coverage: samplingCoverage(evidence.evaluation, evidence.evaluation.scannedSampleIds), comparison: compareSamplingSets(evidence.evaluation, findings) } : undefined,
     url: results.url, timestamp: results.timestamp,
     standards: [...new Set([...(evidence.evaluation ? [evidence.evaluation.targetStandard] : []), ...evidence.runs.map(run => run.standard)])], tools: evidence.evaluation?.execution?.tools ? [...evidence.evaluation.execution.tools] : [...new Set(evidence.runs.map(run => run.tool))],
-    summary: { ...grouping.summary }, counts: buildReportCounts(findings, observationCounts), checklist: [], candidates: [], equivalences: RULE_EQUIVALENCES.filter(rule => grouping.occurrences.some(item => item.equivalences?.includes(rule.id))).map(({ id, issueType, reason, versions }) => ({ id, issueType, reason, versions })), retests, repairs: presentRepairs((evidence.evaluation?.repairs ?? []) as RepairRecommendation[], findings), manualProblems, findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], decisions: grouping.decisions,
+    summary: { ...grouping.summary }, counts: buildReportCounts(findings, observationCounts), checklist: [], candidates: [], equivalences: RULE_EQUIVALENCES.filter(rule => grouping.occurrences.some(item => item.equivalences?.includes(rule.id))).map(({ id, issueType, reason, versions }) => ({ id, issueType, reason, versions })), retests, repairs: presentRepairs((evidence.evaluation?.repairs ?? []) as RepairRecommendation[], findings), manualProblems, findingReviews, findings, elements, pages: [...groups.values()], runs: [...evidence.runs], engineLimits: engineLimits(evidence.runs), decisions: grouping.decisions,
     automatedChecks: {
       passedObservations: passed, inapplicableObservations: inapplicable, byCriterion: [...coverage.values()],
     },

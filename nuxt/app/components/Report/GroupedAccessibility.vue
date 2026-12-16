@@ -400,12 +400,26 @@ watch(() => props.results.evidence.grouping, () => {
       <p class="mt-2 text-sm text-gray-600">
         {{ $t('group_not_conformance') }}
       </p>
+      <p
+        v-if="report.engineLimits.problemsOnly.length"
+        class="mt-2 text-sm text-gray-600"
+        data-limit-problems-only
+      >
+        {{ $t('report_limit_problems_only', { engines: report.engineLimits.problemsOnly.join(', ') }) }}
+      </p>
+      <p
+        v-if="report.engineLimits.unknownVersion.runs"
+        class="mt-2 text-sm text-gray-600"
+        data-limit-version
+      >
+        {{ $t('report_limit_version', { engines: report.engineLimits.unknownVersion.engines.join(', '), count: report.engineLimits.unknownVersion.runs }) }}
+      </p>
       <div
         v-for="run in report.runs"
         :key="run.id"
         class="mt-3 rounded bg-gray-50 p-3 text-sm"
       >
-        <p>{{ run.tool }} / {{ run.engine }} {{ run.engineVersion || '' }} · {{ run.standard }}</p><p>{{ run.startedAt }} - {{ run.completedAt }}</p><pre class="mt-2 whitespace-pre-wrap break-all text-xs">{{ JSON.stringify(run.configuration, null, 2) }}</pre>
+        <p>{{ run.tool }} / {{ run.engine }} {{ run.engineVersion || '(' + $t('report_version_unknown') + ')' }} · {{ run.standard }}</p><p>{{ run.startedAt }} - {{ run.completedAt }}</p><pre class="mt-2 whitespace-pre-wrap break-all text-xs">{{ JSON.stringify(run.configuration, null, 2) }}</pre>
       </div>
     </details>
     <details

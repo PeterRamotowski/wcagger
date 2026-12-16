@@ -20,7 +20,7 @@ import { createFindingReview } from '../shared/utils/findingReviews'
 import { emptyEvaluationReport } from '../shared/utils/manualAssessments'
 import { createManualProblem, normalizeManualProblems } from '../shared/utils/manualProblems'
 import { normalizeRepairs, repairOccurrences } from '../shared/utils/repairs'
-import { buildGroupedReport } from '../shared/utils/reportPresentation'
+import { buildGroupedReport, engineLimits } from '../shared/utils/reportPresentation'
 import { parseSavedEvaluation, serializeSavedEvaluation, validateSavedEvaluation } from '../shared/utils/savedEvaluation'
 import { sampleRanges } from '../shared/utils/workingReportHtml'
 import en from '../i18n/locales/en.json'
@@ -58,6 +58,26 @@ function problem(results: Results, statuses: ManualProblemStatus[], change: Part
 }
 
 describe('working report contents', () => {
+  it('says what Pa11y does not record and which engine versions are unknown, in every report', () => {
+    const results = sharedFindingReviewFixture()
+    const [axe] = results.evidence.runs
+    results.evidence.runs = results.evidence.runs.map(run => ({ ...run, engineVersion: run.engineVersion ?? '1.0.0' }))
+    results.evidence.runs.push({ ...structuredClone(axe!), id: 'old-run', tool: 'pa11y', runner: 'htmlcs', engine: 'htmlcs', engineVersion: undefined })
+    const report = buildGroupedReport(results)
+    expect(report.engineLimits).toMatchObject({ problemsOnly: expect.arrayContaining(['Pa11y / HTMLCS']), unknownVersion: { engines: ['Pa11y / HTMLCS'], runs: 1 } })
+    const request = new IncomingMessage(new Socket())
+    const complete = generateGroupedReportHTML(createEvent(request, new ServerResponse(request)), report)
+    for (const html of [pdf(results), complete]) {
+      expect(html).toContain('Pa11y records only problems and open questions')
+      expect(html).toContain('Older scans without an engine version: 1 (Pa11y / HTMLCS)')
+      expect(html).toContain('(version not recorded)')
+    }
+    expect(generateCSVContent(prepareExportData(results))).toContain('engineLimits')
+    // Scans that recorded everything need no such note.
+    expect(engineLimits([{ ...axe!, tool: 'axe', engine: 'axe', engineVersion: '4.11.4' }])).toEqual({ problemsOnly: [], unknownVersion: { engines: [], runs: 0 } })
+    results.evidence.runs.pop()
+    expect(pdf(results)).not.toContain('without an engine version')
+  })
   it('lists a confirmed problem once with its places, impact, repair and retest', () => {
     const results = sharedFindingReviewFixture()
     review(results, 'axe:button-name', [0, 1], { impact: 'Screen reader users cannot tell what it does', priority: 'high' })

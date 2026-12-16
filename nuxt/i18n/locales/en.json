@@ -899,5 +899,8 @@
   "saved_menu": "Open, back up or start new",
   "step_nothing_scanned": "This report has no tool results, because no page was scanned successfully. This does not mean that there are no problems. Scan the samples, or record your own manual checks.",
   "queue_no_scans": "No tool results yet: no page was scanned successfully.",
-  "skip_to_content": "Skip to main content"
+  "skip_to_content": "Skip to main content",
+  "report_version_unknown": "version not recorded",
+  "report_limit_problems_only": "{engines}: Pa11y records only problems and open questions, not the checks that passed or did not apply. If it reports nothing for a rule, this does not mean that the check passed.",
+  "report_limit_version": "Older scans without an engine version: {count} ({engines}). It cannot be shown which version produced these results. Scan again to record the version."
 }

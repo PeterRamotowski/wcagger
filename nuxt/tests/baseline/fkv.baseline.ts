@@ -71,7 +71,7 @@ describe('fkv.pl capture of 24 October 2026', () => {
   it('reproduces the captured JSON and CSV exports apart from review information added later', () => {
     const exported = prepareExportData(immutable(results))
     expect(exported.report.findingReviews).toEqual([])
-    const added = new Set(['checklist', 'findingReviews', 'interpretation', 'impacts', 'reviewStatus', 'reviewOutdated', 'automated', 'byCriterion', 'contrast', 'combined', 'equivalences', 'retests', 'repairs', 'manualProblems', 'working'])
+    const added = new Set(['checklist', 'findingReviews', 'interpretation', 'impacts', 'reviewStatus', 'reviewOutdated', 'automated', 'byCriterion', 'contrast', 'combined', 'equivalences', 'retests', 'repairs', 'manualProblems', 'working', 'engineLimits'])
     const earlier = JSON.parse(JSON.stringify({ ...exported.report, counts: undefined, candidates: undefined }), (key, value) => added.has(key) ? undefined : value)
     expect(sha256(generateJSONContent({ ...exported, report: earlier }))).toBe(sha256(readCapture('fkv-report.json')))
     // Compare records, not text: new fields are removed from the details column and everything else must be identical.

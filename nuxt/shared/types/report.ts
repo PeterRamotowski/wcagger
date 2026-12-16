@@ -96,6 +96,8 @@ export interface ReportReview {
   canCombine: boolean
   resolved: boolean
 }
+// Engines that never record passed checks, and engines whose version some scans did not record.
+export interface EngineLimits { problemsOnly: string[], unknownVersion: { engines: string[], runs: number } }
 export interface GroupedReport {
   evaluationReview?: EvaluationReviewReport
   manual?: ReturnType<typeof manualAssessmentCoverage>
@@ -124,5 +126,6 @@ export interface GroupedReport {
   reviews: ReportReview[]
   decisions: DeepReadonly<EvidenceGrouping['decisions']>
   runs: DeepReadonly<EngineRun>[]
+  engineLimits: EngineLimits
   automatedChecks: { passedObservations: number, inapplicableObservations: number, byCriterion: { sampleId: string, stateId: string, criterionId: string, passed: number, inapplicable: number }[] }
 }

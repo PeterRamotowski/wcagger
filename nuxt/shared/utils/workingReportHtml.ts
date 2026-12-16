@@ -108,6 +108,7 @@ export function renderWorkingReport(report: GroupedReport, options: WorkingRepor
   const note = (key: 'conclusion' | 'limitations' | 'additionalRequirements' | 'explorationNotes' | 'processNotes' | 'conformanceNotes') => review?.notes[key].trim() ? text(review.notes[key]) : ''
   const scope = evaluation?.scope
   const { captured, environment, omitted } = working
+  const { problemsOnly, unknownVersion } = report.engineLimits
   const title = evaluation?.name.trim() || scope?.productName?.trim() || report.url
 
   const summary = '<p class="wr-status"><strong>' + t('report_status') + ':</strong> ' + t(review ? 'wf_overall_' + review.status : 'report_status_scan') + '. '
@@ -158,10 +159,12 @@ export function renderWorkingReport(report: GroupedReport, options: WorkingRepor
     scope?.supportBaseline?.trim() ? row('planning_supportBaseline', text(scope.supportBaseline)) : '',
     evaluation ? row('report_tested', environment.tested.length ? '<ul>' + environment.tested.map(item => '<li>' + text(item) + '</li>').join('') + '</ul>' : t('report_not_recorded')) : '',
     evaluation ? row('manual_methods', environment.methods.map(method => t('manual_method_' + method)).join(', ') || t('report_not_recorded')) : '',
-    row('tools_used', e(environment.engines.join('; ')) || t('report_no_tools')), environment.viewports.length ? row('report_viewport', e(environment.viewports.join('; '))) : '',
+    row('tools_used', environment.engines.map(name => e(name) + (unknownVersion.engines.includes(name) ? ' (' + t('report_version_unknown') + ')' : '')).join('; ') || t('report_no_tools')), environment.viewports.length ? row('report_viewport', e(environment.viewports.join('; '))) : '',
     note('conformanceNotes') ? row('report_note_conformance', note('conformanceNotes')) : '',
   ])
-  const limitations = (note('limitations') ? '<p>' + note('limitations') + '</p>' : '') + '<ul>' + ['sample-only', ...(evaluation ? ['human-judgment'] : [])].map(key => '<li>' + t('wf_limit_' + key) + '</li>').join('') + '<li>' + t('automated_state_help') + '</li></ul>'
+  const limitations = (note('limitations') ? '<p>' + note('limitations') + '</p>' : '') + '<ul>' + ['sample-only', ...(evaluation ? ['human-judgment'] : [])].map(key => '<li>' + t('wf_limit_' + key) + '</li>').join('') + '<li>' + t('automated_state_help') + '</li>'
+    + (problemsOnly.length ? '<li>' + t('report_limit_problems_only', { engines: problemsOnly.join(', ') }) + '</li>' : '')
+    + (unknownVersion.runs ? '<li>' + t('report_limit_version', { engines: unknownVersion.engines.join(', '), count: unknownVersion.runs }) + '</li>' : '') + '</ul>'
   const about = '<p>' + t(evaluation ? 'report_complete_confirmed' : 'report_complete_scan', { count: working.confirmed.length }) + ' ' + t('report_left_out') + '</p><ul>' + ([
     ['report_omitted_evidence', { findings: omitted.findings, occurrences: omitted.occurrences, observations: omitted.observations }, omitted.findings],
     ['report_omitted_rejected', { count: omitted.rejected }, omitted.rejected], ['report_omitted_prompts', { count: omitted.prompts }, omitted.prompts], ['report_omitted_pairs', { count: omitted.pairs }, omitted.pairs],
