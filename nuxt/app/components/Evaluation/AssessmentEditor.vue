@@ -6,6 +6,7 @@ import type { ManualAssessment } from '~~/shared/types/manualAssessment'
 import type { GroupedReport } from '~~/shared/types/report'
 import { ASSESSMENT_OUTCOMES, ASSESSMENT_METHODS, assessmentBasis, assessmentIsStale, criteriaForTarget, normalizeAssessments } from '~~/shared/utils/manualAssessments'
 import { newRecordId } from '~~/shared/utils/evaluation'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ evaluation: Evaluation, modelValue: ManualAssessment[], runIds: Record<string, string[]>, report?: DeepReadonly<GroupedReport> | null, busy: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: ManualAssessment[]], 'archive': [value: ManualAssessment], 'pending': [value: boolean] }>()
@@ -221,7 +222,7 @@ const toggleLink = (ids: string[], checked: boolean) => {
         v-if="existing"
         class="text-sm"
       >
-        {{ $t('manual_recorded_at') }}: {{ existing.reviewedAt }}
+        {{ $t('manual_recorded_at') }}: {{ localDate(existing.reviewedAt, $i18n?.locale) }}
       </p>
     </fieldset>
   </section>

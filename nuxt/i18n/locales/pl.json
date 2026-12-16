@@ -208,7 +208,7 @@
   "batch_status_completed": "Wybrane skanowania zakończono. Nadal trzeba przeprowadzić ręczną ocenę WCAG.",
   "batch_status_incomplete": "Skanowanie próbek jest niekompletne: część skanowań zakończyła się błędem lub została pominięta.",
   "batch_status_failed": "Skanowanie próbek zakończyło się błędem. Brak dowodów z poprawnie zakończonych skanowań.",
-  "batch_retention": "Zadania skanowania i dowody są przechowywane lokalnie na serwerze przez najwyżej 24 godziny. Po odświeżeniu karty połączysz się ponownie z zadaniem. Wyeksportuj raport, aby go zachować.",
+  "batch_retention": "Zadania skanowania i dowody są przechowywane lokalnie na serwerze przez najwyżej 24 godziny. Po odświeżeniu karty połączysz się ponownie z zadaniem. Zapisz ocenę, aby zachować wyniki.",
   "batch_engine_details": "Skanowania i historia prób",
   "batch_work_queued": "W kolejce",
   "batch_work_running": "W trakcie",
@@ -369,7 +369,7 @@
   "process_reference": "Odwołanie do próbki i stanu",
   "manual_title": "Ręczna ocena kryteriów",
   "manual_help": "Oceń wybraną próbkę i jej stan według każdego kryterium. Wyniki automatycznych kontroli są dowodem pomocniczym i nigdy nie oznaczają automatycznego spełnienia kryterium. Nazwy kryteriów i materiały źródłowe podano po angielsku.",
-  "manual_draft_help": "Zapisz ocenę lub anuluj zmiany, zanim wybierzesz inne kryterium, uruchomisz skanowanie, zapiszesz pracę lub przejdziesz do innej oceny.",
+  "manual_draft_help": "Zatwierdź lub anuluj rozpoczęty wpis, zanim wybierzesz inne kryterium, uruchomisz skanowanie, zapiszesz pracę lub przejdziesz do innej oceny.",
   "manual_criterion": "Kryterium sukcesu WCAG",
   "manual_criterion_source": "Przeczytaj kryterium i wyjaśnienia (otwiera nową kartę)",
   "manual_outcome": "Wynik oceny ręcznej",
@@ -896,5 +896,8 @@
   "view_preview": "Raport i pobieranie",
   "view_notes": "Uwagi i metodyka",
   "view_details": "Wszystkie szczegóły",
-  "saved_menu": "Otwórz, utwórz kopię lub zacznij od nowa"
+  "saved_menu": "Otwórz, utwórz kopię lub zacznij od nowa",
+  "step_nothing_scanned": "Ten raport nie zawiera wyników narzędzi, ponieważ żadna strona nie została pomyślnie przeskanowana. To nie oznacza, że nie ma problemów. Przeskanuj próbki albo zapisz własne kontrole ręczne.",
+  "queue_no_scans": "Brak wyników narzędzi: żadna strona nie została jeszcze pomyślnie przeskanowana.",
+  "skip_to_content": "Przejdź do głównej treści"
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { engineLabel } from '~~/shared/utils/apiProblem'
 import type { ManualAssessment } from '~~/shared/types/manualAssessment'
 import type { FindingReview } from '~~/shared/types/findingReview'
 import type { RepairRecommendation } from '~~/shared/types/repair'
@@ -25,6 +26,7 @@ const mode = ref('quick')
 const step = ref<EvaluationStep>('plan')
 const reviewView = ref<'findings' | 'criteria'>('findings')
 const reportView = ref<'preview' | 'notes' | 'details'>('preview')
+const mainContent = ref<HTMLElement | null>(null)
 const stepHeading = ref<HTMLElement | null>(null)
 const goTo = async (value: EvaluationStep) => {
   step.value = value
@@ -33,7 +35,7 @@ const goTo = async (value: EvaluationStep) => {
 }
 const inStep = (value: EvaluationStep) => mode.value === 'evaluation' && step.value === value
 const nextStep = computed(() => EVALUATION_STEPS[EVALUATION_STEPS.indexOf(step.value) + 1])
-const { scanHistory, detachBatch, currentRunIds, batchJob, batchReport, batchError, batchMatches, startBatch, retryBatch, refreshBatch, drawSamples, evaluation, scans, busySampleId, busy: evaluationBusy, error: evaluationError, sampleErrors, currentScan, scanSample, buildReport } = useEvaluation()
+const { scanHistory, detachBatch, forgetBatch, rememberedBatch, reconnectBatch, currentRunIds, batchJob, batchReport, batchError, batchMatches, startBatch, retryBatch, refreshBatch, drawSamples, evaluation, scans, busySampleId, busy: evaluationBusy, error: evaluationError, sampleErrors, currentScan, scanSample, buildReport } = useEvaluation()
 const assessments = ref<ManualAssessment[]>([])
 const assessmentHistory = ref<ManualAssessment[]>([])
 const reportHistory = ref<AccessibilityCheckResults[]>([])
@@ -98,7 +100,17 @@ const saved = useSavedEvaluations(() => ({ evaluation: evaluation.value, reporti
 const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
   if (saved.dirty.value || pendingEdits.value || saved.busy.value) event.preventDefault()
 }
-onMounted(() => window.addEventListener('beforeunload', warnBeforeLeaving))
+onMounted(async () => {
+  window.addEventListener('beforeunload', warnBeforeLeaving)
+  // Opening an evaluation forgets the scan job, so read it first. A job that is still remembered is newer than the saved copy.
+  const job = rememberedBatch()
+  const reopened = await saved.reopen()
+  if (job) await reconnectBatch(job, reopened)
+})
+const saveEvaluation = async () => {
+  await saved.save()
+  if (saved.status.value === 'saved') forgetBatch()
+}
 onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeLeaving))
 const explain = (message: string | null) => message === HISTORY_FULL ? $t('saved_history_full') : message
 const shownSampleErrors = computed(() => Object.fromEntries(Object.entries(sampleErrors.value).map(([id, message]) => [id, explain(message)!])))
@@ -170,8 +182,19 @@ const historyReady = () => {
   }
   return true
 }
-const startEvaluationBatch = () => {
-  if (historyReady()) void startBatch(selectedTools.value, selectedRunners.value)
+const jobProgress = ref<{ focus: () => void } | null>(null)
+const startEvaluationBatch = async () => {
+  if (!historyReady()) return
+  const previous = batchJob.value?.id
+  const started = startBatch(selectedTools.value, selectedRunners.value)
+  // The progress appears above the list, so bring it into view as soon as there is something to show.
+  const stop = watch([() => batchJob.value?.id, batchError], async ([id, problem]) => {
+    if (id === previous && !problem) return
+    await nextTick()
+    jobProgress.value?.focus()
+  })
+  await started
+  stop()
 }
 const startSampleScan = (id: string) => {
   if (historyReady()) void scanSample(id, selectedTools.value, selectedRunners.value)
@@ -183,8 +206,28 @@ const sampleStatuses = computed(() => Object.fromEntries(evaluation.value.sample
     const status = statuses.includes('running') ? 'scanning' : statuses.includes('queued') ? 'queued' : statuses.every(status => status === 'completed') ? (found ? 'scanned' : 'scanned_clean') : statuses.includes('completed') ? 'partial' : statuses.includes('failed') ? 'failed' : 'manual'
     return [sample.id, status]
   }
-  return [sample.id, busySampleId.value === sample.id ? 'scanning' : currentScan(sample, selectedTools.value, selectedRunners.value) ? (scans.value[sample.id]!.results.evidence.observations.some(item => item.outcome === 'violation') ? 'scanned' : 'scanned_clean') : scans.value[sample.id]?.status === 'partial' && scanMatchesSample(scans.value[sample.id], sample, evaluation.value.targetStandard, selectedTools.value, selectedRunners.value) ? 'partial' : scans.value[sample.id] ? 'stale' : sampleErrors.value[sample.id] ? 'failed' : sample.preparation === 'manual' ? 'manual' : 'unscanned']
+  return [sample.id, busySampleId.value === sample.id ? 'scanning' : currentScan(sample, selectedTools.value, selectedRunners.value) ? (scans.value[sample.id]!.results.evidence.observations.some(item => item.outcome === 'violation') ? 'scanned' : 'scanned_clean') : scans.value[sample.id]?.status === 'partial' && scanMatchesSample(scans.value[sample.id], sample, evaluation.value.targetStandard, selectedTools.value, selectedRunners.value) ? 'partial' : scans.value[sample.id] ? 'stale' : sampleErrors.value[sample.id] || failureReasons.value[sample.id]!.length ? 'failed' : sample.preparation === 'manual' ? 'manual' : 'unscanned']
 })))
+// The scan attempts that explain a failed or partial sample: from the running job, or from the open report after reopening.
+const failureReasons = computed(() => {
+  const report = evaluationReport.value?.evidence.evaluation
+  const live = batchJob.value && batchMatches(selectedTools.value, selectedRunners.value)
+  const tasks = live ? batchJob.value!.tasks : report?.execution?.tasks ?? []
+  return Object.fromEntries(evaluation.value.samples.map((sample) => {
+    const scanned = live || report?.samples.some(item => item.id === sample.id && item.url === sample.url.trim() && item.state.id === sample.state.id)
+    const failed = !scanned || sampleErrors.value[sample.id] || currentScan(sample, selectedTools.value, selectedRunners.value)
+      ? []
+      : tasks.filter(task => task.sampleId === sample.id).flatMap((task) => {
+          const attempt = task.attempts[task.attempts.length - 1]!
+          return attempt.status === 'failed' ? [{ engine: engineLabel(task.key), text: $t('scan_failure_' + (attempt.failure ?? 'engine')) + (attempt.error ? ' (' + attempt.error + ')' : '') }] : []
+        })
+    const all = failed.length === tasks.filter(task => task.sampleId === sample.id).length
+    const texts = [...new Set(failed.map(item => item.text))]
+    // One cause for every engine needs no engine names.
+    return [sample.id, all && texts.length === 1 ? texts : failed.map(item => item.engine + ': ' + item.text)]
+  }))
+})
+const nothingScanned = computed(() => !!results.value?.evidence.evaluation && !results.value.evidence.runs.length)
 const canBuildEvaluation = computed(() => {
   try {
     validateEvaluation(evaluation.value)
@@ -287,6 +330,20 @@ const runExport = async (kind: 'json' | 'csv' | 'pdf', create: () => Promise<str
 }
 const onExportReport = (format: 'json' | 'csv') => runExport(format, () => exportReport(format, results.value), $t('export_data_error'))
 const onPDFGeneration = (kind: PDFReportKind) => runExport('pdf', () => handlePDFGeneration(results.value, kind), $t('pdf_generation_error'))
+// Buttons are disabled while work runs, which drops the keyboard focus. Give it back when nothing else has taken it.
+const working = computed(() => isLoading.value || evaluationBusy.value || isGrouping.value || saved.busy.value || !!exportBusy.value)
+let focusBefore: HTMLElement | null = null
+watch(working, async (busy) => {
+  if (busy) {
+    focusBefore = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null
+    return
+  }
+  const previous = focusBefore
+  focusBefore = null
+  // The browser drops the focus of a disabled button when it draws the page, which can be after short work has ended.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  if (document.activeElement === document.body && previous?.isConnected) previous.focus({ preventScroll: true })
+}, { flush: 'sync' })
 // Provide error selection method to child components
 const selectError = (errorData: SelectedError) => {
   selectedError.value = errorData
@@ -296,11 +353,20 @@ provide('selectError', selectError)
 
 <template>
   <div class="min-h-screen bg-gradient-to-br from-blue-50 via-white to-indigo-50">
+    <a
+      href="#main"
+      class="fixed left-4 top-4 z-[60] -translate-y-24 rounded bg-white px-4 py-2 font-semibold text-indigo-800 shadow-lg focus:translate-y-0"
+      data-skip-link
+      @click.prevent="mainContent?.focus()"
+    >{{ $t('skip_to_content') }}</a>
     <header class="bg-white/80 backdrop-blur-md border-b border-gray-200 sticky top-0 z-50">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="flex flex-wrap items-center justify-between gap-2 py-4">
           <div class="flex items-center space-x-3">
-            <div class="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
+            <div
+              aria-hidden="true"
+              class="w-10 h-10 bg-gradient-to-r from-blue-700 to-indigo-700 rounded-lg flex items-center justify-center"
+            >
               <span class="text-white font-bold text-lg">W</span>
             </div>
             <div>
@@ -317,7 +383,12 @@ provide('selectError', selectError)
       </div>
     </header>
 
-    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <main
+      id="main"
+      ref="mainContent"
+      tabindex="-1"
+      class="scroll-mt-28 focus:outline-none max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8"
+    >
       <fieldset
         class="mb-5 flex flex-wrap gap-4"
         :disabled="isLoading || evaluationBusy || isGrouping || pendingEdits || saved.busy.value"
@@ -351,7 +422,7 @@ provide('selectError', selectError)
         :samples="evaluation.samples.length"
         :history="{ scans: scanHistory.length, reports: reportHistory.length, assessments: assessmentHistory.length }"
         @refresh="saved.refreshList"
-        @save="saved.save"
+        @save="saveEvaluation"
         @open="saved.load"
         @remove="saved.remove"
         @backup="saved.backup"
@@ -398,9 +469,10 @@ provide('selectError', selectError)
         <EvaluationJobProgress
           v-if="batchJob || batchError"
           v-show="step === 'samples'"
+          ref="jobProgress"
           :job="batchJob"
           :error="explain(batchError)"
-          :busy="evaluationBusy || isGrouping"
+          :busy="evaluationBusy || isGrouping || saved.busy.value"
           @retry="retryBatch"
           @refresh="refreshBatch"
         />
@@ -412,6 +484,7 @@ provide('selectError', selectError)
           :busy-sample-id="busySampleId"
           :statuses="sampleStatuses"
           :sample-errors="shownSampleErrors"
+          :failures="failureReasons"
           :error="evaluationError"
           :can-build="canBuildEvaluation"
           :settings="scanSettings"
@@ -463,11 +536,11 @@ provide('selectError', selectError)
           :label="$t('step_report')"
         />
         <div
-          v-if="!results && (step === 'review' && reviewView === 'findings' || step === 'report' && reportView !== 'notes')"
+          v-if="(!results || nothingScanned) && (step === 'review' && reviewView === 'findings' || step === 'report' && reportView !== 'notes')"
           class="space-y-3 rounded-xl border border-gray-200 bg-white p-6"
           data-no-results
         >
-          <p>{{ $t('step_no_results') }}</p>
+          <p>{{ $t(results ? 'step_nothing_scanned' : 'step_no_results') }}</p>
           <button
             type="button"
             class="rounded border border-gray-400 px-4 py-2 text-sm"
@@ -574,7 +647,10 @@ provide('selectError', selectError)
               <h3 class="text-lg font-semibold text-gray-900 flex items-center">
                 <span class="w-2 h-2 bg-purple-500 rounded-full mr-3" />
                 {{ $t('accessibility_results') }}
-                <span class="ml-2 text-sm text-gray-500 font-normal">
+                <span
+                  v-if="results.evidence.runs.length"
+                  class="ml-2 text-sm text-gray-500 font-normal"
+                >
                   ({{ [...new Set(results.evidence.runs.map(run => run.tool))].map(tool => tool.charAt(0).toUpperCase() + tool.slice(1)).join(' + ') }})
                 </span>
               </h3>

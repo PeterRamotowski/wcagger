@@ -208,7 +208,7 @@
   "batch_status_completed": "Het geselecteerde enginewerk is voltooid. Handmatige WCAG-beoordeling blijft nodig.",
   "batch_status_incomplete": "Onvolledige evaluatiescan: een deel is mislukt of overgeslagen.",
   "batch_status_failed": "De evaluatiescan is mislukt. Er is geen geslaagd enginebewijs beschikbaar.",
-  "batch_retention": "Scantaken en bewijs worden maximaal 24 uur lokaal op de server bewaard. Dit tabblad maakt na herladen opnieuw verbinding. Exporteer het rapport om het te bewaren.",
+  "batch_retention": "Scantaken en bewijs worden maximaal 24 uur lokaal op de server bewaard. Dit tabblad maakt na herladen opnieuw verbinding. Sla de evaluatie op om de resultaten te bewaren.",
   "batch_engine_details": "Enginewerk en poginggeschiedenis",
   "batch_work_queued": "In wachtrij",
   "batch_work_running": "Bezig",
@@ -369,7 +369,7 @@
   "process_reference": "Verwijzing naar voorbeeld/toestand",
   "manual_title": "Handmatige beoordelingen per criterium",
   "manual_help": "Beoordeel het geselecteerde voorbeeld en de toestand per criterium. Geautomatiseerde controles leveren ondersteunend bewijs en geven nooit automatisch een voldoende. Criteriumtitels en broninformatie zijn in het Engels.",
-  "manual_draft_help": "Leg de beoordeling vast of annuleer wijzigingen voordat u een ander criterium kiest, scant, opslaat of van evaluatie wisselt.",
+  "manual_draft_help": "Leg uw concept vast of annuleer het voordat u een ander criterium kiest, scant, opslaat of van evaluatie wisselt.",
   "manual_criterion": "WCAG-succescriterium",
   "manual_criterion_source": "Criterium en toelichting lezen (opent een nieuw tabblad)",
   "manual_outcome": "Uitkomst van de evaluator",
@@ -896,5 +896,8 @@
   "view_preview": "Rapport en download",
   "view_notes": "Notities en methode",
   "view_details": "Alle gegevens",
-  "saved_menu": "Openen, back-up maken of nieuw starten"
+  "saved_menu": "Openen, back-up maken of nieuw starten",
+  "step_nothing_scanned": "Dit rapport bevat geen toolresultaten, omdat geen enkele pagina met succes is gescand. Dit betekent niet dat er geen problemen zijn. Scan de voorbeelden of leg uw eigen handmatige controles vast.",
+  "queue_no_scans": "Nog geen toolresultaten: er is geen enkele pagina met succes gescand.",
+  "skip_to_content": "Naar de hoofdinhoud"
 }

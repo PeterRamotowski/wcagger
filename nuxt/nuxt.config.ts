@@ -31,7 +31,7 @@ export default defineNuxtConfig({
       {
         code: 'nl',
         iso: 'nl-NL',
-        name: 'Dutch',
+        name: 'Nederlands',
         file: 'nl.json'
       },
       {

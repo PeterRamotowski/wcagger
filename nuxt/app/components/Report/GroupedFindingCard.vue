@@ -8,6 +8,7 @@ import type { ScanEvidence } from '~~/shared/types/scanEvidence'
 import LazyDetails from '~~/app/components/LazyDetails.vue'
 import FindingReviewForm from './FindingReviewForm.vue'
 import { safeReportLink } from '~~/shared/utils/reportPresentation'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ finding: ReportFinding, evidence: DeepReadonly<ScanEvidence>, selected: boolean, occurrenceIds?: string[], sampleOutcomes?: CriterionReportRow[], report?: GroupedReport, busy?: boolean, reviewDefaults?: { reviewer: string, environment: string } }>()
 const emit = defineEmits<{ select: [id: string, checked: boolean], review: [value: FindingReview], pending: [id: string, value: boolean] }>()
@@ -133,7 +134,7 @@ const original = (id: string) => JSON.stringify(toRaw(props.evidence).observatio
               >
                 {{ $t('finding_review_outdated') }}: {{ sampleNames(review.staleSampleIds) }}
               </p>
-              <p>{{ review.reviewer }} · {{ review.reviewedAt }}</p>
+              <p>{{ review.reviewer }} · {{ localDate(review.reviewedAt, $i18n?.locale) }}</p>
               <p class="whitespace-pre-wrap">
                 {{ review.rationale }}
               </p>

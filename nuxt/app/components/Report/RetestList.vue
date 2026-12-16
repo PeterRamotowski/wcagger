@@ -4,6 +4,7 @@ import type { FindingReview } from '~~/shared/types/findingReview'
 import type { GroupedReport, RetestItem } from '~~/shared/types/report'
 import LazyDetails from '~~/app/components/LazyDetails.vue'
 import FindingReviewForm from './FindingReviewForm.vue'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ items: RetestItem[], report: GroupedReport, busy: boolean, reviewDefaults: { reviewer: string, environment: string } }>()
 const emit = defineEmits<{ review: [value: FindingReview], pending: [id: string, value: boolean] }>()
@@ -61,7 +62,7 @@ const entries = computed(() => props.items.map((item) => {
           :key="review.id"
           class="mt-2 whitespace-pre-wrap rounded border border-gray-200 p-2"
         >
-          {{ $t('finding_status_' + review.status) }} · {{ review.reviewer }} · {{ review.reviewedAt }}: {{ review.rationale }}
+          {{ $t('finding_status_' + review.status) }} · {{ review.reviewer }} · {{ localDate(review.reviewedAt, $i18n?.locale) }}: {{ review.rationale }}
         </p>
       </LazyDetails>
       <LazyDetails class="mt-2">

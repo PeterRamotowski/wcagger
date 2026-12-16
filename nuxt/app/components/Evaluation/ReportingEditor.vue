@@ -4,6 +4,7 @@ import type { GroupedReport } from '~~/shared/types/report'
 import type { ReportingNotes, WorkflowStageKey } from '~~/shared/types/evaluationReport'
 import { WORKFLOW_STAGES, normalizeReportingNotes } from '~~/shared/utils/reportingNotes'
 import { buildEvaluationReview, workflowReviewBasis } from '~~/shared/utils/evaluationReporting'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ modelValue: ReportingNotes, report: GroupedReport | null, ready: boolean, busy: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: ReportingNotes], 'pending': [value: boolean] }>()
@@ -127,7 +128,7 @@ const record = () => {
         v-if="review"
         class="text-sm"
       >
-        {{ $t('manual_recorded_at') }}: {{ review.reviewedAt }}
+        {{ $t('manual_recorded_at') }}: {{ localDate(review.reviewedAt, $i18n?.locale) }}
       </p>
     </fieldset>
   </section>

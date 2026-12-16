@@ -208,7 +208,7 @@
   "batch_status_completed": "Selected engine work completed. Manual WCAG assessment is still required.",
   "batch_status_incomplete": "Incomplete evaluation scan: some engine work failed or was skipped.",
   "batch_status_failed": "Evaluation scan failed. No successful engine evidence is available.",
-  "batch_retention": "Scan jobs and their evidence are stored locally on the server for up to 24 hours. This tab reconnects after a reload. Export the report to keep it.",
+  "batch_retention": "Scan jobs and their evidence are stored locally on the server for up to 24 hours. This tab reconnects after a reload. Save the evaluation to keep the results.",
   "batch_engine_details": "Engine work and attempt history",
   "batch_work_queued": "Queued",
   "batch_work_running": "Running",
@@ -369,7 +369,7 @@
   "process_reference": "Sample/state reference",
   "manual_title": "Manual criterion assessments",
   "manual_help": "Assess the selected sample and state against each criterion. Automated checks are supporting evidence; they never mark a criterion passed. Criterion titles and source guidance are provided in English.",
-  "manual_draft_help": "Record or cancel the assessment before choosing another criterion, scanning, saving or switching evaluations.",
+  "manual_draft_help": "Record or cancel your draft before choosing another criterion, scanning, saving or switching evaluations.",
   "manual_criterion": "WCAG success criterion",
   "manual_criterion_source": "Read the criterion and guidance (opens a new tab)",
   "manual_outcome": "Evaluator outcome",
@@ -896,5 +896,8 @@
   "view_preview": "Report and download",
   "view_notes": "Notes and methodology",
   "view_details": "All details",
-  "saved_menu": "Open, back up or start new"
+  "saved_menu": "Open, back up or start new",
+  "step_nothing_scanned": "This report has no tool results, because no page was scanned successfully. This does not mean that there are no problems. Scan the samples, or record your own manual checks.",
+  "queue_no_scans": "No tool results yet: no page was scanned successfully.",
+  "skip_to_content": "Skip to main content"
 }

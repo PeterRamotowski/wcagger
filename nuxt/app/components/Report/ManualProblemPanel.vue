@@ -8,6 +8,7 @@ import { REVIEW_LEVELS } from '~~/shared/utils/findingReviews'
 import { createManualProblem, MANUAL_PROBLEM_STATUSES } from '~~/shared/utils/manualProblems'
 import { ASSESSMENT_METHODS, criteriaForTarget } from '~~/shared/utils/manualAssessments'
 import { newRecordId } from '~~/shared/utils/evaluation'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ report: GroupedReport, busy: boolean, disabled: boolean, defaults: { reviewer: string, environment: string } }>()
 const emit = defineEmits<{ problem: [value: ManualProblem], pending: [value: boolean] }>()
@@ -101,7 +102,7 @@ const places = (item: PresentedManualProblem, status: ManualProblemStatus) => it
         {{ $t('problem_stale', { count: item.staleSampleIds.length }) }}
       </p>
       <p class="text-gray-600">
-        {{ item.reviewer }} · {{ item.recordedAt }} · {{ $t('repair_versions', { count: item.versions }) }}
+        {{ item.reviewer }} · {{ localDate(item.recordedAt, $i18n?.locale) }} · {{ $t('repair_versions', { count: item.versions }) }}
       </p>
       <button
         type="button"

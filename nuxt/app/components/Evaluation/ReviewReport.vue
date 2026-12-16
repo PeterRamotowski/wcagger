@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { GroupedReport } from '~~/shared/types/report'
 import type { UnresolvedWork } from '~~/shared/types/evaluationReport'
+import { localDate } from '~~/app/utils/localDate'
 
 defineProps<{ report: GroupedReport }>()
 const details = (item: UnresolvedWork, report: GroupedReport, t: (key: string) => string) => item.details.map(value => item.code === 'scope-details' ? t(value === 'description' ? 'eval_scope' : 'planning_' + value) : item.code === 'inventory-kinds' ? t('planning_kind_' + value) : item.code === 'inventory-coverage' ? report.evaluation?.inventory?.find(entry => entry.id === value)?.name || value : item.code === 'earlier-stages' ? t('wf_stage_' + value) : value).join(', ')
@@ -65,7 +66,7 @@ const details = (item: UnresolvedWork, report: GroupedReport, t: (key: string) =
           {{ $t('wf_review_stale') }}
         </p>
         <template v-if="stage.review">
-          <p>{{ stage.review.reviewer }} · {{ stage.review.reviewedAt }}</p><p class="whitespace-pre-wrap">
+          <p>{{ stage.review.reviewer }} · {{ localDate(stage.review.reviewedAt, $i18n?.locale) }}</p><p class="whitespace-pre-wrap">
             {{ stage.review.notes }}
           </p>
         </template>

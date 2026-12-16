@@ -4,6 +4,7 @@ import type { PresentedRepair, RepairRecommendation } from '~~/shared/types/repa
 import type { GroupedReport, ReportFinding } from '~~/shared/types/report'
 import { normalizeRepairs, repairOccurrences } from '~~/shared/utils/repairs'
 import { newRecordId } from '~~/shared/utils/evaluation'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ report: GroupedReport, selected: ReportFinding[], busy: boolean, disabled: boolean }>()
 const emit = defineEmits<{ repair: [value: RepairRecommendation], select: [ids: string[]], pending: [value: boolean] }>()
@@ -96,7 +97,7 @@ const record = (withdrawn = false) => {
         {{ $t('repair_missing', { count: item.missing }) }}
       </p>
       <p class="text-gray-600">
-        {{ item.reviewer }} · {{ item.recordedAt }} · {{ $t('repair_versions', { count: item.versions }) }}
+        {{ item.reviewer }} · {{ localDate(item.recordedAt, $i18n?.locale) }} · {{ $t('repair_versions', { count: item.versions }) }}
       </p>
       <button
         type="button"

@@ -48,6 +48,36 @@ describe('batch progress and reconnect state', () => {
       scope.stop()
     }
   })
+  it('reconnects after a reload without bringing older settings back over a saved evaluation', async () => {
+    const { scope, state, job, fetcher } = setup()
+    try {
+      job.status = 'completed'
+      job.tasks[0]!.attempts[0]!.status = 'completed'
+      await state.startBatch(['axe'], [])
+      expect(state.rememberedBatch()).toBe(job.id)
+      state.evaluation.value.name = 'Saved name'
+      // A job newer than the saved copy carries the settings it was started with.
+      await state.reconnectBatch(state.rememberedBatch()!, true)
+      expect(state.evaluation.value.name).toBe(job.evaluation.name)
+      // Saving takes the results over, so a reload has nothing to reconnect to. A retry after that does.
+      state.forgetBatch()
+      expect(state.rememberedBatch()).toBeNull()
+      await state.retryBatch()
+      state.evaluation.value.name = 'Saved name'
+      await state.reconnectBatch(state.rememberedBatch()!, true)
+      expect(state.evaluation.value.name).toBe('Saved name')
+      expect(state.batchReport.value).not.toBeNull()
+      // A job of another evaluation is left alone.
+      state.detachBatch()
+      state.evaluation.value = { ...state.evaluation.value, id: crypto.randomUUID() }
+      await state.reconnectBatch(job.id, true)
+      expect(state.batchJob.value).toBeNull()
+      expect(fetcher).toHaveBeenCalled()
+    } finally {
+      scope.stop()
+      sessionStorage.clear()
+    }
+  })
   it('preserves errors without discarding the job and stops callbacks after the component is disposed', async () => {
     const { scope, state, fetcher } = setup()
     await state.startBatch(['axe'], [])

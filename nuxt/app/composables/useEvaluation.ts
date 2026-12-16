@@ -1,4 +1,4 @@
-import { computed, ref, getCurrentInstance, getCurrentScope, onMounted, onScopeDispose } from 'vue'
+import { computed, ref, getCurrentScope, onScopeDispose } from 'vue'
 import type { DeepReadonly } from 'vue'
 import type { ApiResponse, AccessibilityCheckResults } from '~~/shared/types/accessibility'
 import type { EvaluationJob } from '~~/shared/types/evaluationJob'
@@ -24,15 +24,29 @@ export function useEvaluation() {
       scanHistory.value.push(JSON.parse(JSON.stringify(old)))
     }
   }
+  // The tab finds its scan job again after a reload. A job marked as saved is already part of the saved evaluation, so only new attempts are taken from it.
+  const rememberBatch = (id: string, saved = false) => {
+    try {
+      sessionStorage.setItem('wcagger-evaluation-job', id + (saved ? '|saved' : ''))
+    } catch { /* Storage may be disabled. */ }
+  }
+  const forgetBatch = () => {
+    try {
+      sessionStorage.removeItem('wcagger-evaluation-job')
+    } catch { /* Storage may be disabled. */ }
+  }
+  const rememberedBatch = () => {
+    try {
+      return sessionStorage.getItem('wcagger-evaluation-job')
+    } catch { return null }
+  }
   const detachBatch = () => {
     clearTimeout(pollTimer)
     refreshVersion++
     batchJob.value = null
     batchReport.value = null
     batchError.value = null
-    try {
-      sessionStorage.removeItem('wcagger-evaluation-job')
-    } catch { /* Storage may be disabled. */ }
+    forgetBatch()
   }
   const busySampleId = ref<string | null>(null)
   const isBuilding = ref(false)
@@ -89,9 +103,7 @@ export function useEvaluation() {
       batchError.value = apiErrorMessage(cause, 'Could not refresh the batch scan')
       if (cause && typeof cause === 'object' && 'statusCode' in cause && [404, 410].includes(Number(cause.statusCode))) {
         batchJob.value = null
-        try {
-          sessionStorage.removeItem('wcagger-evaluation-job')
-        } catch { /* Storage may be disabled. */ }
+        forgetBatch()
         return
       }
       pollTimer = setTimeout(refreshBatch, 5000)
@@ -110,9 +122,7 @@ export function useEvaluation() {
       const job = await $fetch<EvaluationJob>('/api/evaluation-jobs', { method: 'POST', body: { evaluation: snapshot, tools, runners } })
       batchJob.value = job
       batchReport.value = null
-      try {
-        sessionStorage.setItem('wcagger-evaluation-job', job.id)
-      } catch { /* Storage may be disabled. */ }
+      rememberBatch(job.id)
       await refreshBatch()
     } catch (cause) {
       batchError.value = cause instanceof Error && cause.message === HISTORY_FULL ? HISTORY_FULL : apiErrorMessage(cause, 'Could not start the batch scan')
@@ -127,6 +137,8 @@ export function useEvaluation() {
     batchError.value = null
     try {
       batchJob.value = await $fetch<EvaluationJob>('/api/evaluation-jobs/' + batchJob.value.id + '/retry', { method: 'POST' })
+      // Saving forgets the job. A retry after that brings it back, without its older settings.
+      if (!rememberedBatch()) rememberBatch(batchJob.value.id, true)
       await refreshBatch()
     } catch (cause) {
       batchError.value = apiErrorMessage(cause, 'Could not retry failed scans')
@@ -134,30 +146,22 @@ export function useEvaluation() {
       startingBatch.value = false
     }
   }
-  if (getCurrentInstance())
-    onMounted(async () => {
-      let id: string | null = null
-      try {
-        id = sessionStorage.getItem('wcagger-evaluation-job')
-      } catch {
+  // `reopened` says that the saved evaluation this job belongs to is already open again.
+  const reconnectBatch = async (remembered: string, reopened: boolean) => {
+    const [id, saved] = remembered.split('|') as [string, string?]
+    const reconnectVersion = refreshVersion
+    try {
+      const job = await $fetch<EvaluationJob>('/api/evaluation-jobs/' + id)
+      if (disposed || reconnectVersion !== refreshVersion || (reopened && job.evaluation.id !== evaluation.value.id))
         return
-      }
-      if (!id)
-        return
-      const reconnectVersion = refreshVersion
-      try {
-        const job = await $fetch<EvaluationJob>('/api/evaluation-jobs/' + id)
-        if (disposed || reconnectVersion !== refreshVersion)
-          return
-        batchJob.value = job
-        evaluation.value = structuredClone(job.evaluation)
-        await refreshBatch()
-      } catch {
-        try {
-          sessionStorage.removeItem('wcagger-evaluation-job')
-        } catch { /* Storage may be disabled. */ }
-      }
-    })
+      batchJob.value = job
+      if (!reopened || !saved) evaluation.value = structuredClone(job.evaluation)
+      rememberBatch(id, !!saved)
+      await refreshBatch()
+    } catch {
+      forgetBatch()
+    }
+  }
   if (getCurrentScope())
     onScopeDispose(() => {
       disposed = true
@@ -175,9 +179,7 @@ export function useEvaluation() {
       clearTimeout(pollTimer)
       batchJob.value = null
       refreshVersion++
-      try {
-        sessionStorage.removeItem('wcagger-evaluation-job')
-      } catch { /* Storage may be disabled. */ }
+      forgetBatch()
     }
     busySampleId.value = id
     error.value = null
@@ -249,5 +251,5 @@ export function useEvaluation() {
     if (batchMatches(tools, runners) && batchReport.value) return batchReport.value.evidence.runs.filter(run => run.sampleId === sampleId).map(run => run.id)
     return sample && scanMatchesSample(scans.value[sampleId], sample, evaluation.value.targetStandard, tools, runners) ? scans.value[sampleId]!.results.evidence.runs.map(run => run.id) : []
   }
-  return { scanHistory, detachBatch, currentRunIds, drawSamples, batchJob, batchReport, batchError, batchBusy, batchMatches, startBatch, retryBatch, refreshBatch, evaluation, scans, busySampleId, isBuilding, busy, error, sampleErrors, currentScan, scanSample, buildReport }
+  return { scanHistory, detachBatch, forgetBatch, rememberedBatch, reconnectBatch, currentRunIds, drawSamples, batchJob, batchReport, batchError, batchBusy, batchMatches, startBatch, retryBatch, refreshBatch, evaluation, scans, busySampleId, isBuilding, busy, error, sampleErrors, currentScan, scanSample, buildReport }
 }

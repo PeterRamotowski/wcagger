@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { Evaluation } from '~~/shared/types/evaluation'
 import { duplicateSampleIds, MAX_EVALUATION_SAMPLES, newEvaluationSample, parseBulkUrls, parseTypeTags, validSampleUrl } from '~~/shared/utils/evaluation'
 
-const props = defineProps<{ modelValue: Evaluation, busy: boolean, busySampleId: string | null, statuses: Record<string, string>, sampleErrors: Record<string, string>, error: string | null, canBuild: boolean, settings: string }>()
+const props = defineProps<{ modelValue: Evaluation, busy: boolean, busySampleId: string | null, statuses: Record<string, string>, sampleErrors: Record<string, string>, failures?: Record<string, string[]>, error: string | null, canBuild: boolean, settings: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: Evaluation], 'scan': [id: string], 'build': [], 'batch': [], 'draw': [] }>()
 const bulk = ref('')
 const bulkError = ref(false)
@@ -178,6 +178,18 @@ const inputValue = (event: Event) => (event.target as HTMLInputElement).value
           >
             {{ sampleErrors[sample.id] }}
           </p>
+          <ul
+            v-if="failures?.[sample.id]?.length"
+            class="text-sm text-red-800 [overflow-wrap:anywhere]"
+            data-sample-failure
+          >
+            <li
+              v-for="reason in failures[sample.id]"
+              :key="reason"
+            >
+              {{ reason }}
+            </li>
+          </ul>
           <div
             v-if="editing.includes(sample.id)"
             class="space-y-4 rounded bg-slate-50 p-4"

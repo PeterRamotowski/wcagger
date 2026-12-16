@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { EngineAttempt, EvaluationJob } from '~~/shared/types/evaluationJob'
 import { engineLabel } from '~~/shared/utils/apiProblem'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ job: EvaluationJob | null, error: string | null, busy: boolean }>()
 const emit = defineEmits<{ retry: [], refresh: [] }>()
@@ -12,12 +13,19 @@ const workText = (attempt: EngineAttempt): [string, Record<string, number>] => a
   : attempt.status === 'completed' && attempt.violations !== undefined
     ? (attempt.violations ? ['batch_work_completed_found', { count: attempt.violations }] : ['batch_work_completed_none', {}])
     : ['batch_work_' + attempt.status, {}]
+const heading = ref<HTMLElement | null>(null)
+defineExpose({ focus: () => heading.value?.focus() })
 const retryable = computed(() => props.job?.tasks.some(task => task.attempts[task.attempts.length - 1]!.status === 'failed' && task.attempts[task.attempts.length - 1]!.failure !== 'blocked' && task.attempts.length < 3))
 </script>
 
 <template>
   <section class="mb-5 space-y-3 rounded-xl border border-blue-200 bg-white p-5 [overflow-wrap:anywhere]">
-    <h2 class="text-lg font-semibold">
+    <h2
+      ref="heading"
+      tabindex="-1"
+      class="scroll-mt-28 text-lg font-semibold"
+      data-job-heading
+    >
       {{ $t('batch_progress') }}<span v-if="job">: {{ job.evaluation.name || $t('eval_title') }}</span>
     </h2>
     <template v-if="job">
@@ -55,7 +63,7 @@ const retryable = computed(() => props.job?.tasks.some(task => task.attempts[tas
                 :key="attempt.id"
               >
                 {{ $t('batch_attempt') }} {{ index + 1 }}: {{ $t(...workText(attempt)) }}
-                <span v-if="attempt.completedAt"> · {{ attempt.completedAt }}</span>
+                <span v-if="attempt.completedAt"> · {{ localDate(attempt.completedAt, $i18n?.locale) }}</span>
                 <p
                   v-if="attempt.error"
                   class="text-red-800"

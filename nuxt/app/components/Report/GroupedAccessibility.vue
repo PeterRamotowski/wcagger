@@ -252,7 +252,7 @@ watch(() => props.results.evidence.grouping, () => {
           {{ $t('queue_next') }}: {{ $t('checklist_title') }} – {{ checklist[0].title }}
         </template>
         <template v-else>
-          {{ $t('queue_empty') }}
+          {{ $t(results.evidence.runs.length ? 'queue_empty' : 'queue_no_scans') }}
         </template>
       </p>
       <p>{{ $t('queue_open', { findings: queueCount, prompts: checklist.length }) }}</p>

@@ -45,6 +45,36 @@ describe('saved progress workflow', () => {
     expect(state.entries.value.map(entry => entry.id)).toContain(saved.id)
     wrapper.unmount()
   })
+  it('opens the same saved evaluation again after a reload of the tab, until it is closed or removed', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    sessionStorage.clear()
+    const tab = () => {
+      const source = ref(savedFixture())
+      const state = effectScope().run(() => useSavedEvaluations(() => source.value, (value) => {
+        source.value = value
+      }, () => {
+        source.value = savedFixture()
+      }))!
+      return { source, state }
+    }
+    const first = tab()
+    expect(await first.state.reopen()).toBe(false)
+    first.source.value.evaluation.name = 'Reviewed work'
+    await first.state.save()
+    const second = tab()
+    expect(await second.state.reopen()).toBe(true)
+    expect(second.source.value.evaluation.name).toBe('Reviewed work')
+    expect(second.state.dirty.value).toBe(false)
+    // Saving again updates the same copy instead of making a second one.
+    await second.state.save()
+    expect(second.state.entries.value).toHaveLength(1)
+    second.state.discard()
+    expect(await tab().state.reopen()).toBe(false)
+    await second.state.load(second.state.entries.value[0]!.id)
+    await second.state.remove(second.state.entries.value[0]!.id)
+    expect(await tab().state.reopen()).toBe(false)
+    vi.unstubAllGlobals()
+  })
   it('leaves out history only after the complete work was kept, and marks edits made during a save as unsaved', async () => {
     vi.stubGlobal('indexedDB', new IDBFactory())
     const persist = vi.fn().mockResolvedValue(false)

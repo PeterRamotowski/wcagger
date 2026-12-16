@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { ContinuedFrom, SavedEvaluationSummary } from '~~/shared/types/savedEvaluation'
 import { MAX_ASSESSMENT_HISTORY, MAX_BACKUP_BYTES, MAX_REPORT_HISTORY, MAX_SCAN_HISTORY, MAX_WORKSPACE_BYTES } from '~~/shared/utils/savedEvaluation'
+import { localDate } from '~~/app/utils/localDate'
 
 const props = defineProps<{ name?: string, bytes: number, entries: SavedEvaluationSummary[], busy: boolean, dirty: boolean, error: string | null, status: string, pending: boolean, secured: boolean, continuedFrom?: ContinuedFrom, samples: number, history: { scans: number, reports: number, assessments: number } }>()
 const emit = defineEmits<{ refresh: [], save: [], open: [id: string], remove: [id: string], backup: [], import: [text: string], discard: [], download: [id: string], continue: [] }>()
@@ -130,7 +131,7 @@ const readFile = async (event: Event) => {
             <div class="min-w-0">
               <p class="font-semibold">
                 {{ entry.name || $t('eval_title') }}
-              </p><p>{{ entry.savedAt }} · {{ $t('saved_revision', { revision: entry.revision, samples: entry.samples }) }}</p>
+              </p><p>{{ localDate(entry.savedAt, $i18n?.locale) }} · {{ $t('saved_revision', { revision: entry.revision, samples: entry.samples }) }}</p>
             </div>
             <div class="flex flex-wrap gap-2">
               <button
@@ -227,7 +228,7 @@ const readFile = async (event: Event) => {
         class="text-sm text-gray-600 [overflow-wrap:anywhere]"
         data-continued-from
       >
-        {{ $t('saved_continued_from', { date: continuedFrom.savedAt, revision: continuedFrom.revision, scans: continuedFrom.scans, reports: continuedFrom.reports, assessments: continuedFrom.assessments, id: continuedFrom.id }) }}
+        {{ $t('saved_continued_from', { date: localDate(continuedFrom.savedAt, $i18n?.locale), revision: continuedFrom.revision, scans: continuedFrom.scans, reports: continuedFrom.reports, assessments: continuedFrom.assessments, id: continuedFrom.id }) }}
       </p>
       <details
         :open="nearLimit || historyNearlyFull || error === 'too-large' || undefined"
